@@ -6,6 +6,9 @@ on:
   pull_request:
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -37,3 +40,17 @@ jobs:
         with:
           name: SwipeMail-apk
           path: app/build/outputs/apk/release/*.apk
+
+      # Publish a GitHub Release per build so Obtainium can install and update it.
+      - name: Rename APK
+        if: github.event_name != 'pull_request'
+        run: cp app/build/outputs/apk/release/*.apk SwipeMail-v0.1.${{ github.run_number }}.apk
+
+      - uses: softprops/action-gh-release@v2
+        if: github.event_name != 'pull_request'
+        with:
+          tag_name: v0.1.${{ github.run_number }}
+          name: SwipeMail v0.1.${{ github.run_number }}
+          body: Automated build from ${{ github.sha }}
+          files: SwipeMail-v0.1.${{ github.run_number }}.apk
+          make_latest: true
