@@ -1,0 +1,281 @@
+package app.swipemail.ui
+
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.ArrowForward
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.OpenInFull
+import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.swipemail.mail.MailSummary
+import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
+
+/**
+ * One email at a time. Swipe left = delete, swipe right = skip.
+ */
+@Composable
+fun TriageScreen(vm: MailViewModel, onBack: () -> Unit, onOpen: (MailSummary) -> Unit) {
+    val deck by vm.deck.collectAsStateWithLifecycle()
+    val bodies by vm.bodies.collectAsStateWithLifecycle()
+    val accounts by vm.accounts.collectAsStateWithLifecycle()
+    val skipped by vm.skippedCount.collectAsStateWithLifecycle()
+    val n = LocalNeutrals.current
+    val byId = accounts.associateBy { it.id }
+
+    val top = deck.getOrNull(0)
+    val next = deck.getOrNull(1)
+
+    // Prefetch bodies for the current and next card.
+    LaunchedEffect(top?.key, next?.key) {
+        top?.let(vm::loadBody)
+        next?.let(vm::loadBody)
+    }
+
+    Column(Modifier.fillMaxSize()) {
+        Row(Modifier.fillMaxWidth().padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Back") }
+            Text("Triage", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+            Text("${deck.size} left", style = MaterialTheme.typography.bodyMedium, color = n.secondary,
+                modifier = Modifier.padding(end = 16.dp))
+        }
+
+        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+            val widthPx = with(LocalDensity.current) { maxWidth.toPx() }
+            if (top == null) {
+                Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text("All caught up", style = MaterialTheme.typography.titleLarge)
+                    if (skipped > 0) {
+                        TextButton(onClick = vm::resetSkipped) { Text("Review $skipped skipped") }
+                    }
+                    TextButton(onClick = onBack) { Text("Back to inbox") }
+                }
+            } else {
+                if (next != null) {
+                    MailCard(
+                        s = next, body = bodies[next.key], colorIndex = byId[next.accountId]?.colorIndex ?: 0,
+                        accountLabel = byId[next.accountId]?.displayName, vm = vm, interactive = false,
+                        modifier = Modifier.fillMaxSize().graphicsLayer { scaleX = 0.95f; scaleY = 0.95f; translationY = 24f },
+                    )
+                }
+                key(top.key) {
+                    SwipeableCard(
+                        widthPx = widthPx,
+                        onDelete = { vm.delete(top) },
+                        onSkip = { vm.skip(top) },
+                    ) { offsetFraction ->
+                        Box(Modifier.fillMaxSize()) {
+                            MailCard(
+                                s = top, body = bodies[top.key], colorIndex = byId[top.accountId]?.colorIndex ?: 0,
+                                accountLabel = byId[top.accountId]?.displayName, vm = vm, interactive = true,
+                                onOpen = { onOpen(top) },
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                            SwipeLabel("DELETE", DangerRed, Alignment.TopEnd, alpha = (-offsetFraction * 3).coerceIn(0f, 1f))
+                            SwipeLabel("SKIP", SkipBlue, Alignment.TopStart, alpha = (offsetFraction * 3).coerceIn(0f, 1f))
+                        }
+                    }
+                }
+            }
+        }
+
+        // Button row mirrors the gestures.
+        if (top != null) {
+            Row(
+                Modifier.fillMaxWidth().padding(bottom = 24.dp, top = 8.dp),
+                horizontalArrangement = Arrangement.SpaceEvenly,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                RoundAction(Icons.Outlined.Delete, "Delete", DangerRed) { vm.delete(top) }
+                RoundAction(Icons.Outlined.OpenInFull, "Open", n.secondary) { onOpen(top) }
+                RoundAction(Icons.AutoMirrored.Outlined.ArrowForward, "Skip", SkipBlue) { vm.skip(top) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SwipeableCard(
+    widthPx: Float,
+    onDelete: () -> Unit,
+    onSkip: () -> Unit,
+    content: @Composable (offsetFraction: Float) -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    val x = remember { Animatable(0f) }
+    val y = remember { Animatable(0f) }
+    val threshold = widthPx * 0.3f
+
+    Box(
+        Modifier
+            .fillMaxSize()
+            .offset { IntOffset(x.value.roundToInt(), y.value.roundToInt()) }
+            .graphicsLayer { rotationZ = (x.value / widthPx) * 12f }
+            .pointerInput(Unit) {
+                detectDragGestures(
+                    onDragEnd = {
+                        scope.launch {
+                            when {
+                                x.value > threshold -> {
+                                    x.animateTo(widthPx * 1.5f, tween(180)); onSkip()
+                                }
+                                x.value < -threshold -> {
+                                    x.animateTo(-widthPx * 1.5f, tween(180)); onDelete()
+                                }
+                                else -> {
+                                    launch { y.animateTo(0f, spring()) }
+                                    x.animateTo(0f, spring())
+                                }
+                            }
+                        }
+                    },
+                    onDragCancel = {
+                        scope.launch { x.animateTo(0f, spring()) }
+                        scope.launch { y.animateTo(0f, spring()) }
+                    },
+                    onDrag = { change, drag ->
+                        change.consume()
+                        scope.launch {
+                            x.snapTo(x.value + drag.x)
+                            y.snapTo(y.value + drag.y * 0.3f)
+                        }
+                    },
+                )
+            },
+    ) {
+        content(if (widthPx > 0) x.value / widthPx else 0f)
+    }
+}
+
+@Composable
+private fun MailCard(
+    s: MailSummary,
+    body: app.swipemail.mail.MailBody?,
+    colorIndex: Int,
+    accountLabel: String?,
+    vm: MailViewModel,
+    interactive: Boolean,
+    modifier: Modifier = Modifier,
+    onOpen: () -> Unit = {},
+) {
+    val n = LocalNeutrals.current
+    val shape = RoundedCornerShape(16.dp)
+    Column(
+        modifier
+            .shadow(if (interactive) 8.dp else 2.dp, shape)
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh, shape)
+            .border(1.dp, n.divider, shape)
+            .clickable(enabled = interactive, onClick = onOpen)
+            .padding(20.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            AccountDot(colorIndex)
+            Text("  ${accountLabel ?: ""}", style = MaterialTheme.typography.labelMedium, color = n.tertiary,
+                modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(shortDate(s.date), style = MaterialTheme.typography.labelMedium, color = n.tertiary)
+        }
+        Spacer(Modifier.height(14.dp))
+        Text(s.fromName, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(s.fromAddress, style = MaterialTheme.typography.labelMedium, color = n.secondary, maxLines = 1)
+        Spacer(Modifier.height(12.dp))
+        Text(s.subject, style = MaterialTheme.typography.titleLarge, maxLines = 4, overflow = TextOverflow.Ellipsis)
+        Spacer(Modifier.height(12.dp))
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+            Text(
+                body?.preview ?: "Loading…",
+                style = MaterialTheme.typography.bodyLarge,
+                color = n.secondary,
+                modifier = Modifier.verticalScroll(rememberScrollState(), enabled = interactive),
+            )
+        }
+        val targets = body?.unsubscribe ?: s.unsubscribe
+        if (interactive && targets.isNotEmpty()) {
+            Spacer(Modifier.height(12.dp))
+            UnsubscribeButton(s, targets, onMail = { vm.unsubscribeByMail(s, it) }, modifier = Modifier.fillMaxWidth())
+        }
+    }
+}
+
+@Composable
+private fun androidx.compose.foundation.layout.BoxScope.SwipeLabel(
+    text: String, color: Color, align: Alignment, alpha: Float,
+) {
+    if (alpha <= 0f) return
+    Text(
+        text,
+        color = color,
+        fontWeight = FontWeight.Bold,
+        style = MaterialTheme.typography.titleMedium,
+        modifier = Modifier
+            .align(align)
+            .padding(24.dp)
+            .alpha(alpha)
+            .border(2.dp, color, RoundedCornerShape(6.dp))
+            .padding(horizontal = 10.dp, vertical = 4.dp),
+    )
+}
+
+@Composable
+private fun RoundAction(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, tint: Color, onClick: () -> Unit) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        FilledTonalIconButton(
+            onClick = onClick,
+            modifier = Modifier.size(56.dp),
+            shape = CircleShape,
+            colors = IconButtonDefaults.filledTonalIconButtonColors(
+                containerColor = tint.copy(alpha = 0.12f), contentColor = tint,
+            ),
+        ) { Icon(icon, label) }
+        Text(label, style = MaterialTheme.typography.labelMedium, color = LocalNeutrals.current.secondary,
+            modifier = Modifier.padding(top = 4.dp).width(64.dp), maxLines = 1,
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+    }
+}

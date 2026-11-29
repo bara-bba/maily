@@ -1,0 +1,106 @@
+package app.swipemail.ui
+
+import android.content.ActivityNotFoundException
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.text.format.DateUtils
+import android.widget.Toast
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Unsubscribe
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import app.swipemail.mail.MailSummary
+import app.swipemail.mail.UnsubscribeTarget
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
+
+@Composable
+fun AccountDot(colorIndex: Int, size: Dp = 8.dp) {
+    Box(Modifier.size(size).background(accountColor(colorIndex), CircleShape))
+}
+
+fun shortDate(d: Date?): String {
+    if (d == null) return ""
+    val now = Calendar.getInstance()
+    val c = Calendar.getInstance().apply { time = d }
+    return when {
+        DateUtils.isToday(d.time) -> SimpleDateFormat("HH:mm", Locale.getDefault()).format(d)
+        now.get(Calendar.YEAR) == c.get(Calendar.YEAR) -> SimpleDateFormat("d MMM", Locale.getDefault()).format(d)
+        else -> SimpleDateFormat("d MMM yy", Locale.getDefault()).format(d)
+    }
+}
+
+fun longDate(d: Date?): String =
+    d?.let { SimpleDateFormat("EEE d MMM yyyy, HH:mm", Locale.getDefault()).format(it) } ?: ""
+
+fun openInBrowser(context: Context, url: String) {
+    try {
+        context.startActivity(
+            Intent(Intent.ACTION_VIEW, Uri.parse(url))
+                .addCategory(Intent.CATEGORY_BROWSABLE)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        )
+    } catch (_: ActivityNotFoundException) {
+        Toast.makeText(context, "No browser found", Toast.LENGTH_SHORT).show()
+    }
+}
+
+/**
+ * One-tap unsubscribe. A web link opens straight in the browser.
+ * If only a mailto: target exists, asks before sending the unsubscribe email.
+ */
+@Composable
+fun UnsubscribeButton(
+    summary: MailSummary,
+    targets: List<UnsubscribeTarget>,
+    onMail: (UnsubscribeTarget.Mail) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    if (targets.isEmpty()) return
+    val ctx = LocalContext.current
+    var confirm by remember { mutableStateOf<UnsubscribeTarget.Mail?>(null) }
+    OutlinedButton(
+        onClick = {
+            when (val t = targets.firstOrNull { it is UnsubscribeTarget.Web } ?: targets.first()) {
+                is UnsubscribeTarget.Web -> openInBrowser(ctx, t.url)
+                is UnsubscribeTarget.Mail -> { confirm = t }
+            }
+        },
+        shape = RoundedCornerShape(8.dp),
+        colors = ButtonDefaults.outlinedButtonColors(contentColor = DangerRed),
+        modifier = modifier,
+    ) {
+        Icon(Icons.Outlined.Unsubscribe, contentDescription = null, modifier = Modifier.size(18.dp))
+        Text("  Unsubscribe")
+    }
+    confirm?.let { t ->
+        AlertDialog(
+            onDismissRequest = { confirm = null },
+            title = { Text("Unsubscribe by email?") },
+            text = { Text("${summary.fromName} only offers email unsubscribe. Send \"${t.subject}\" to ${t.to}?") },
+            confirmButton = { TextButton(onClick = { onMail(t); confirm = null }) { Text("Send") } },
+            dismissButton = { TextButton(onClick = { confirm = null }) { Text("Cancel") } },
+        )
+    }
+}
