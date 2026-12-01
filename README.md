@@ -8,6 +8,10 @@ A minimal, Notion Mail–style email client for Android (Kotlin + Jetpack Compos
 - **One-tap unsubscribe**: reads the `List-Unsubscribe` header and opens the link in your browser. If the sender only offers email unsubscribe, the app asks, then sends it for you. If there's no header, it looks for an "unsubscribe" link in the body.
 - Reader (HTML, with links opening in the browser), reply and compose over SMTP. Passwords are encrypted with the Android Keystore.
 
+## 0. Install with Obtainium
+
+In Obtainium, tap **Add App**, enter `https://github.com/bara-bba/maily` and install. Every push to `main` publishes a new release, which Obtainium offers as an update.
+
 ## 1. Build the APK (GitHub Actions)
 
 ```bash
@@ -41,8 +45,8 @@ Android OAuth needs a client registered with this app's package name and signing
    - Leave it in **Testing**, which is fine for personal use.
 4. **Clients → Create client → Android**:
    - Package name: `app.swipemail`
-   - SHA-1: `FD:BB:05:FC:D9:B8:78:D9:B9:21:F6:E4:E2:08:F2:F2:79:25:FA:5D`
-     (this is the committed dev key `app/swipemail-dev.jks`. If you switch keys, use the SHA-1 from the workflow log.)
+   - SHA-1: `0A:06:A0:B8:43:CD:E5:D6:D7:13:25:03:A9:E3:8B:85:CA:B2:DD:9D`
+     (the release key stored in the repo's `SIGNING_*` secrets. The workflow log prints it on every build.)
 5. In the app, go to **Accounts → Add Gmail with Google sign-in**. Pick the account and allow access.
 
 Notes:
