@@ -9,12 +9,12 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -86,7 +86,13 @@ private fun App(vm: MailViewModel = viewModel()) {
         if (r == SnackbarResult.ActionPerformed) vm.undoDelete() else vm.dismissUndo()
     }
 
-    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).safeDrawingPadding()) {
+    // Surface sets LocalContentColor, so default Text/Icon colors follow light/dark theme.
+    Surface(
+        modifier = Modifier.fillMaxSize(),
+        color = MaterialTheme.colorScheme.background,
+        contentColor = MaterialTheme.colorScheme.onBackground,
+    ) {
+    Box(Modifier.fillMaxSize().safeDrawingPadding()) {
         NavHost(navController = nav, startDestination = "inbox") {
             composable("inbox") {
                 InboxScreen(
@@ -111,5 +117,6 @@ private fun App(vm: MailViewModel = viewModel()) {
             composable("add-imap") { AddImapScreen(vm, onDone = { nav.popBackStack() }) }
         }
         SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).padding(bottom = 96.dp))
+    }
     }
 }
