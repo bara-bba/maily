@@ -42,6 +42,17 @@ data class MailSummary(
     val key: String get() = "$accountId:$uid"
 }
 
+data class MailFolder(
+    /** IMAP name used for MOVE, e.g. "Work/Clients" or "[Gmail]/Spam". */
+    val fullName: String,
+    /** Last path segment for display. */
+    val name: String,
+    /** Parent path for display ("" for top level). */
+    val path: String,
+    /** "archive", "junk" or null. */
+    val special: String?,
+)
+
 data class MailBody(
     val html: String?,
     val text: String?,
@@ -264,6 +275,61 @@ class MailClient(private val context: Context, private val accounts: AccountStor
                 if (f.isOpen) f.close(true) // expunge
             }
         }
+    }
+
+    /**
+     * Folders a message can be filed into: everything selectable except INBOX and the
+     * system folders (Trash, Sent, Drafts, All Mail, Starred, Important). Archive and Junk stay.
+     */
+    suspend fun listFolders(a: Account): List<MailFolder> = withStore(a) { store ->
+        val hidden = setOf("\\trash", "\\sent", "\\drafts", "\\all", "\\flagged", "\\important", "\\noselect", "\\nonexistent")
+        store.defaultFolder.list("*").mapNotNull { f ->
+            val attrs = (f as? IMAPFolder)?.attributes.orEmpty().map { it.lowercase() }
+            if (f.fullName.equals("INBOX", true)) return@mapNotNull null
+            if (attrs.any { it in hidden }) return@mapNotNull null
+            if ((runCatching { f.type }.getOrDefault(0) and Folder.HOLDS_MESSAGES) == 0) return@mapNotNull null
+            val sep = runCatching { f.separator }.getOrDefault('/')
+            MailFolder(
+                fullName = f.fullName,
+                name = f.fullName.substringAfterLast(sep).removePrefix("[Gmail]").ifBlank { f.fullName },
+                path = f.fullName.substringBeforeLast(sep, "").removePrefix("[Gmail]").removePrefix("INBOX").trim(sep),
+                special = when {
+                    "\\archive" in attrs -> "archive"
+                    "\\junk" in attrs -> "junk"
+                    else -> null
+                },
+            )
+        }.sortedWith(compareBy({ it.special == null }, { it.fullName.lowercase() }))
+    }
+
+    /** Move a message from INBOX into [folderName]. */
+    suspend fun moveTo(a: Account, uid: Long, folderName: String) {
+        withStore(a) { store ->
+            val f = store.getFolder("INBOX") as IMAPFolder
+            f.open(Folder.READ_WRITE)
+            try {
+                val m = f.getMessageByUID(uid) ?: return@withStore
+                val target = store.getFolder(folderName)
+                if (!target.exists()) throw MessagingException("Folder \"$folderName\" no longer exists")
+                try {
+                    f.moveMessages(arrayOf(m), target)
+                } catch (_: MessagingException) {
+                    f.copyMessages(arrayOf(m), target)
+                    m.setFlag(Flags.Flag.DELETED, true)
+                }
+            } finally {
+                if (f.isOpen) f.close(true)
+            }
+        }
+    }
+
+    /** Create a top-level folder (a label on Gmail). Returns its full name. */
+    suspend fun createFolder(a: Account, name: String): String = withStore(a) { store ->
+        val f = store.getFolder(name.trim())
+        if (!f.exists() && !f.create(Folder.HOLDS_MESSAGES)) {
+            throw MessagingException("Server refused to create \"$name\"")
+        }
+        f.fullName
     }
 
     private fun specialFolder(

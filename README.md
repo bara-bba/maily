@@ -3,7 +3,7 @@
 A minimal, Notion Mail–style email client for Android (Kotlin + Jetpack Compose).
 
 - **Multiple accounts**: Gmail via Google sign-in (OAuth), or any IMAP/SMTP server (Gmail app password, iCloud, Yahoo, Fastmail, custom). There's a unified inbox with a filter chip per account.
-- **Triage mode**: one email per card. **Swipe left = delete** (moves it to Trash), **swipe right = skip**. Buttons do the same, and every delete can be undone for 4 seconds.
+- **Triage mode**: one email per card. **Swipe left = delete** (moves it to Trash), **swipe right = skip**, **swipe up = move to a folder** (colored folder chips; on Gmail, folders are labels, and you can create a new one from the sheet). Buttons do the same, and every delete can be undone for 4 seconds.
 - **Inbox list**: swipe left to delete, swipe right to toggle read/unread.
 - **One-tap unsubscribe**: reads the `List-Unsubscribe` header and opens the link in your browser. If the sender only offers email unsubscribe, the app asks, then sends it for you. If there's no header, it looks for an "unsubscribe" link in the body.
 - Reader (HTML, with links opening in the browser), reply and compose over SMTP. Passwords are encrypted with the Android Keystore.

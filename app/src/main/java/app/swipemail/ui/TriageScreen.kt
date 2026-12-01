@@ -20,14 +20,13 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.ArrowForward
 import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.DriveFileMove
 import androidx.compose.material.icons.outlined.OpenInFull
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
@@ -40,6 +39,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
@@ -57,6 +58,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.swipemail.mail.MailSummary
 import kotlinx.coroutines.launch
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
@@ -72,6 +74,8 @@ fun TriageScreen(vm: MailViewModel, onBack: () -> Unit, onOpen: (MailSummary) ->
     val byId = accounts.associateBy { it.id }
 
     val top = deck.getOrNull(0)
+    var moveTarget by remember { mutableStateOf<MailSummary?>(null) }
+    moveTarget?.let { FolderSheet(vm, it, onDismiss = { moveTarget = null }) }
     val next = deck.getOrNull(1)
 
     // Prefetch bodies for the current and next card.
@@ -111,7 +115,8 @@ fun TriageScreen(vm: MailViewModel, onBack: () -> Unit, onOpen: (MailSummary) ->
                         widthPx = widthPx,
                         onDelete = { vm.delete(top) },
                         onSkip = { vm.skip(top) },
-                    ) { offsetFraction ->
+                        onMove = { moveTarget = top },
+                    ) { fx, fy ->
                         Box(Modifier.fillMaxSize()) {
                             MailCard(
                                 s = top, body = bodies[top.key], colorIndex = byId[top.accountId]?.colorIndex ?: 0,
@@ -119,8 +124,10 @@ fun TriageScreen(vm: MailViewModel, onBack: () -> Unit, onOpen: (MailSummary) ->
                                 onOpen = { onOpen(top) },
                                 modifier = Modifier.fillMaxSize(),
                             )
-                            SwipeLabel("DELETE", DangerRed, Alignment.TopEnd, alpha = (-offsetFraction * 3).coerceIn(0f, 1f))
-                            SwipeLabel("SKIP", SkipBlue, Alignment.TopStart, alpha = (offsetFraction * 3).coerceIn(0f, 1f))
+                            val horizontal = abs(fx) >= abs(fy)
+                            SwipeLabel("DELETE", DangerRed, Alignment.TopEnd, alpha = if (horizontal) (-fx * 3).coerceIn(0f, 1f) else 0f)
+                            SwipeLabel("SKIP", SkipBlue, Alignment.TopStart, alpha = if (horizontal) (fx * 3).coerceIn(0f, 1f) else 0f)
+                            SwipeLabel("MOVE", n.text, Alignment.BottomCenter, alpha = if (!horizontal) (-fy * 3).coerceIn(0f, 1f) else 0f)
                         }
                     }
                 }
@@ -136,23 +143,35 @@ fun TriageScreen(vm: MailViewModel, onBack: () -> Unit, onOpen: (MailSummary) ->
             ) {
                 RoundAction(Icons.Outlined.Delete, "Delete", DangerRed) { vm.delete(top) }
                 RoundAction(Icons.Outlined.OpenInFull, "Open", n.secondary) { onOpen(top) }
+                RoundAction(Icons.Outlined.DriveFileMove, "Move", n.text) { moveTarget = top }
                 RoundAction(Icons.AutoMirrored.Outlined.ArrowForward, "Skip", SkipBlue) { vm.skip(top) }
             }
         }
     }
 }
 
+/**
+ * Card gestures: right = skip, left = delete, up = move to folder.
+ * The dominant axis wins, so a diagonal drag never triggers two actions.
+ */
 @Composable
 private fun SwipeableCard(
     widthPx: Float,
     onDelete: () -> Unit,
     onSkip: () -> Unit,
-    content: @Composable (offsetFraction: Float) -> Unit,
+    onMove: () -> Unit,
+    content: @Composable (fx: Float, fy: Float) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
     val x = remember { Animatable(0f) }
     val y = remember { Animatable(0f) }
     val threshold = widthPx * 0.3f
+    val upThreshold = widthPx * 0.28f
+
+    fun springBack() {
+        scope.launch { x.animateTo(0f, spring()) }
+        scope.launch { y.animateTo(0f, spring()) }
+    }
 
     Box(
         Modifier
@@ -162,36 +181,37 @@ private fun SwipeableCard(
             .pointerInput(Unit) {
                 detectDragGestures(
                     onDragEnd = {
+                        val horizontal = abs(x.value) >= abs(y.value)
                         scope.launch {
                             when {
-                                x.value > threshold -> {
+                                horizontal && x.value > threshold -> {
                                     x.animateTo(widthPx * 1.5f, tween(180)); onSkip()
                                 }
-                                x.value < -threshold -> {
+                                horizontal && x.value < -threshold -> {
                                     x.animateTo(-widthPx * 1.5f, tween(180)); onDelete()
                                 }
-                                else -> {
-                                    launch { y.animateTo(0f, spring()) }
-                                    x.animateTo(0f, spring())
+                                !horizontal && y.value < -upThreshold -> {
+                                    onMove(); springBack()
                                 }
+                                else -> springBack()
                             }
                         }
                     },
-                    onDragCancel = {
-                        scope.launch { x.animateTo(0f, spring()) }
-                        scope.launch { y.animateTo(0f, spring()) }
-                    },
+                    onDragCancel = { springBack() },
                     onDrag = { change, drag ->
                         change.consume()
                         scope.launch {
                             x.snapTo(x.value + drag.x)
-                            y.snapTo(y.value + drag.y * 0.3f)
+                            // Upward follows the finger; downward is resisted (no action there).
+                            val dy = if (y.value + drag.y < 0f) drag.y else drag.y * 0.3f
+                            y.snapTo(y.value + dy)
                         }
                     },
                 )
             },
     ) {
-        content(if (widthPx > 0) x.value / widthPx else 0f)
+        val w = if (widthPx > 0) widthPx else 1f
+        content(x.value / w, y.value / w)
     }
 }
 
@@ -233,7 +253,7 @@ private fun MailCard(
                 body?.preview ?: "Loading…",
                 style = MaterialTheme.typography.bodyLarge,
                 color = n.secondary,
-                modifier = Modifier.verticalScroll(rememberScrollState(), enabled = interactive),
+                overflow = TextOverflow.Ellipsis,
             )
         }
         val targets = body?.unsubscribe ?: s.unsubscribe

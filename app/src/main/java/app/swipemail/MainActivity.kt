@@ -79,7 +79,7 @@ private fun App(vm: MailViewModel = viewModel()) {
     LaunchedEffect(lastDelete) {
         val d = lastDelete ?: return@LaunchedEffect
         val r = snackbar.showSnackbar(
-            "Deleted “${d.summary.subject.take(40)}”",
+            "${d.label}: “${d.summary.subject.take(36)}”",
             actionLabel = "Undo",
             duration = SnackbarDuration.Short,
         )

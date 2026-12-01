@@ -16,6 +16,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.Reply
 import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.DriveFileMove
 import androidx.compose.material.icons.outlined.MarkEmailUnread
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
@@ -27,6 +28,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -52,6 +55,9 @@ fun ReaderScreen(
     val account = vm.account(s.accountId)
     val body = bodies[s.key]
 
+    var showFolders by remember { mutableStateOf(false) }
+    if (showFolders) FolderSheet(vm, s, onDismiss = { showFolders = false }, onMoved = onBack)
+
     LaunchedEffect(s.key) {
         vm.loadBody(s)
         if (!s.seen) vm.markSeen(s)
@@ -66,6 +72,9 @@ fun ReaderScreen(
             }
             IconButton(onClick = { vm.replyDraft(s); onReply() }) {
                 Icon(Icons.AutoMirrored.Outlined.Reply, "Reply", tint = n.secondary)
+            }
+            IconButton(onClick = { showFolders = true }) {
+                Icon(Icons.Outlined.DriveFileMove, "Move to folder", tint = n.secondary)
             }
             IconButton(onClick = { vm.delete(s); onBack() }) {
                 Icon(Icons.Outlined.Delete, "Delete", tint = DangerRed)

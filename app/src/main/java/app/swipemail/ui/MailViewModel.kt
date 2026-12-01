@@ -11,6 +11,7 @@ import app.swipemail.mail.GoogleAuth
 import app.swipemail.mail.GoogleConsentRequired
 import app.swipemail.mail.MailBody
 import app.swipemail.mail.MailClient
+import app.swipemail.mail.MailFolder
 import app.swipemail.mail.MailSummary
 import app.swipemail.mail.UnsubscribeTarget
 import com.google.android.gms.auth.api.identity.AuthorizationResult
@@ -37,7 +38,7 @@ data class Draft(
     val inReplyTo: String? = null,
 )
 
-data class UndoableDelete(val summary: MailSummary)
+data class UndoableDelete(val summary: MailSummary, val label: String = "Deleted")
 
 class MailViewModel(app: Application) : AndroidViewModel(app) {
 
@@ -165,21 +166,64 @@ class MailViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Hide now, delete on the server after a short undo window. */
-    fun delete(s: MailSummary) {
+    fun delete(s: MailSummary) =
+        deferred(s, "Deleted", "Delete failed") { a -> client.delete(a, s.uid) }
+
+    /** Hide now, move to [folder] after a short undo window. */
+    fun moveTo(s: MailSummary, folder: MailFolder) =
+        deferred(s, "Moved to ${folder.name}", "Move failed") { a -> client.moveTo(a, s.uid, folder.fullName) }
+
+    private fun deferred(
+        s: MailSummary,
+        label: String,
+        failure: String,
+        action: suspend (Account) -> Unit,
+    ) {
         val a = store.get(s.accountId) ?: return
         _hidden.update { it + s.key }
-        _lastDelete.value = UndoableDelete(s)
+        _lastDelete.value = UndoableDelete(s, label)
         deleteJobs[s.key] = viewModelScope.launch {
             delay(UNDO_MS) // cancelled by undoDelete()
             try {
-                client.delete(a, s.uid)
+                action(a)
                 _byAccount.update { map -> map + (a.id to (map[a.id] ?: emptyList()).filterNot { it.key == s.key }) }
             } catch (e: Exception) {
-                _messages.tryEmit("Delete failed: ${e.message}")
+                _messages.tryEmit("$failure: ${e.message}")
             } finally {
                 _hidden.update { it - s.key }
                 deleteJobs.remove(s.key)
                 if (_lastDelete.value?.summary?.key == s.key) _lastDelete.value = null
+            }
+        }
+    }
+
+    // --- Folders -----------------------------------------------------------
+
+    private val _folders = MutableStateFlow<Map<String, List<MailFolder>>>(emptyMap())
+    val folders: StateFlow<Map<String, List<MailFolder>>> = _folders.asStateFlow()
+
+    fun loadFolders(accountId: String, force: Boolean = false) {
+        if (!force && _folders.value.containsKey(accountId)) return
+        val a = store.get(accountId) ?: return
+        viewModelScope.launch {
+            runCatching { client.listFolders(a) }
+                .onSuccess { list -> _folders.update { it + (accountId to list) } }
+                .onFailure { _messages.tryEmit("Couldn't load folders: ${it.message}") }
+        }
+    }
+
+    /** Create a folder and file the message into it. */
+    fun createFolderAndMove(s: MailSummary, name: String) {
+        val a = store.get(s.accountId) ?: return
+        if (name.isBlank()) return
+        viewModelScope.launch {
+            try {
+                val full = client.createFolder(a, name)
+                val folder = MailFolder(full, name.trim(), "", null)
+                _folders.update { map -> map + (a.id to ((map[a.id] ?: emptyList()) + folder).distinctBy { it.fullName }) }
+                moveTo(s, folder)
+            } catch (e: Exception) {
+                _messages.tryEmit("Couldn't create folder: ${e.message}")
             }
         }
     }
@@ -333,6 +377,7 @@ class MailViewModel(app: Application) : AndroidViewModel(app) {
         store.remove(a.id)
         _byAccount.update { it - a.id }
         _errors.update { it - a.id }
+        _folders.update { it - a.id }
         if (_filter.value == a.id) _filter.value = null
     }
 
