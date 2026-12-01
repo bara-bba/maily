@@ -1,4 +1,4 @@
-# SwipeMail
+# Maily
 
 A minimal, Notion Mail–style email client for Android (Kotlin + Jetpack Compose).
 
@@ -15,11 +15,8 @@ In Obtainium, tap **Add App**, enter `https://github.com/bara-bba/maily` and ins
 ## 1. Build the APK (GitHub Actions)
 
 ```bash
-cd SwipeMail
-git init && git add . && git commit -m "SwipeMail initial"
-gh repo create swipemail --private --source=. --push
-gh run watch                      # wait for "Build APK"
-gh run download -n SwipeMail-apk  # → app-release.apk
+gh run watch -R bara-bba/maily                    # wait for "Build APK"
+gh run download -R bara-bba/maily -n Maily-apk    # → app-release.apk
 adb install app-release.apk       # or copy it to the phone
 ```
 
@@ -36,7 +33,7 @@ For Gmail without OAuth, turn on 2-Step Verification and use an app password fro
 
 Android OAuth needs a client registered with this app's package name and signing key. There is no client secret.
 
-1. Go to <https://console.cloud.google.com/>, create a project (for example, "SwipeMail").
+1. Go to <https://console.cloud.google.com/>, create a project (for example, "Maily").
 2. **APIs & Services → Library → Gmail API → Enable**.
 3. **OAuth consent screen** (Google Auth Platform):
    - User type: **External**. Fill in the app name and your email.

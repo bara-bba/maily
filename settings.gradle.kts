@@ -14,5 +14,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "SwipeMail"
+rootProject.name = "Maily"
 include(":app")

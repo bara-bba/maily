@@ -39,7 +39,7 @@ import app.swipemail.ui.ComposeScreen
 import app.swipemail.ui.InboxScreen
 import app.swipemail.ui.MailViewModel
 import app.swipemail.ui.ReaderScreen
-import app.swipemail.ui.SwipeMailTheme
+import app.swipemail.ui.MailyTheme
 import app.swipemail.ui.TriageScreen
 
 class MainActivity : ComponentActivity() {
@@ -47,7 +47,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
-            SwipeMailTheme { App() }
+            MailyTheme { App() }
         }
     }
 }

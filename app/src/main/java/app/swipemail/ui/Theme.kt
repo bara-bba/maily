@@ -46,7 +46,7 @@ val DangerRed = Color(0xFFE03E3E)
 val SkipBlue = Color(0xFF2383E2)
 
 @Composable
-fun SwipeMailTheme(content: @Composable () -> Unit) {
+fun MailyTheme(content: @Composable () -> Unit) {
     val dark = isSystemInDarkTheme()
     val n = if (dark) DarkNeutrals else LightNeutrals
     val scheme = if (dark) {
