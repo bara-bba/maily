@@ -83,9 +83,9 @@ fun TriageScreen(vm: MailViewModel, onBack: () -> Unit, onOpen: (MailSummary) ->
     val next = deck.getOrNull(1)
 
     // Prefetch bodies for the current and next card.
-    LaunchedEffect(top?.key, next?.key) {
-        top?.let(vm::loadBody)
-        next?.let(vm::loadBody)
+    // Download the current card and the next few ahead, so swiping never waits on the network.
+    LaunchedEffect(top?.key) {
+        deck.take(4).forEach { vm.loadBody(it) }
     }
 
     Column(Modifier.fillMaxSize()) {
@@ -247,8 +247,19 @@ private fun MailCard(
             Text(shortDate(s.date), style = MaterialTheme.typography.labelMedium, color = n.tertiary)
         }
         Spacer(Modifier.height(14.dp))
-        Text(s.fromName, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Text(s.fromAddress, style = MaterialTheme.typography.labelMedium, color = n.secondary, maxLines = 1)
+        val targets = body?.unsubscribe ?: s.unsubscribe
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(s.fromName, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(s.fromAddress, style = MaterialTheme.typography.labelMedium, color = n.secondary, maxLines = 1,
+                    overflow = TextOverflow.Ellipsis)
+            }
+            // Top of the card, far from the Undo snackbar at the bottom of the screen.
+            if (interactive && targets.isNotEmpty()) {
+                UnsubscribeButton(s, targets, onMail = { vm.unsubscribeByMail(s, it) }, compact = true,
+                    modifier = Modifier.padding(start = 8.dp))
+            }
+        }
         Spacer(Modifier.height(12.dp))
         Text(s.subject, style = MaterialTheme.typography.titleLarge, maxLines = 4, overflow = TextOverflow.Ellipsis)
         Spacer(Modifier.height(12.dp))
@@ -264,11 +275,6 @@ private fun MailCard(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-        }
-        val targets = body?.unsubscribe ?: s.unsubscribe
-        if (interactive && targets.isNotEmpty()) {
-            Spacer(Modifier.height(12.dp))
-            UnsubscribeButton(s, targets, onMail = { vm.unsubscribeByMail(s, it) }, modifier = Modifier.fillMaxWidth())
         }
     }
 }

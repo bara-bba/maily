@@ -107,6 +107,7 @@ fun UnsubscribeButton(
     targets: List<UnsubscribeTarget>,
     onMail: (UnsubscribeTarget.Mail) -> Unit,
     modifier: Modifier = Modifier,
+    compact: Boolean = false,
 ) {
     if (targets.isEmpty()) return
     val ctx = LocalContext.current
@@ -121,9 +122,16 @@ fun UnsubscribeButton(
         shape = RoundedCornerShape(8.dp),
         colors = ButtonDefaults.outlinedButtonColors(contentColor = DangerRed),
         modifier = modifier,
+        contentPadding = if (compact) androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+        else ButtonDefaults.ContentPadding,
+        border = androidx.compose.foundation.BorderStroke(1.dp, DangerRed.copy(alpha = 0.5f)),
     ) {
-        Icon(Icons.Outlined.Unsubscribe, contentDescription = null, modifier = Modifier.size(18.dp))
-        Text("  Unsubscribe")
+        Icon(Icons.Outlined.Unsubscribe, contentDescription = null, modifier = Modifier.size(if (compact) 14.dp else 18.dp))
+        Text(
+            if (compact) " Unsubscribe" else "  Unsubscribe",
+            style = if (compact) androidx.compose.material3.MaterialTheme.typography.labelMedium
+            else androidx.compose.material3.MaterialTheme.typography.labelLarge,
+        )
     }
     confirm?.let { t ->
         AlertDialog(
