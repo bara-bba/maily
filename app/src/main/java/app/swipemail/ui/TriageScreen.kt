@@ -1,5 +1,9 @@
 package app.swipemail.ui
 
+import android.webkit.WebView
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -249,18 +253,62 @@ private fun MailCard(
         Text(s.subject, style = MaterialTheme.typography.titleLarge, maxLines = 4, overflow = TextOverflow.Ellipsis)
         Spacer(Modifier.height(12.dp))
         Box(Modifier.weight(1f).fillMaxWidth()) {
-            Text(
-                body?.preview ?: "Loading…",
-                style = MaterialTheme.typography.bodyLarge,
-                color = n.secondary,
-                overflow = TextOverflow.Ellipsis,
-            )
+            if (interactive && body?.html != null) {
+                // The real email, scaled to the card. Drags/taps go to the card, not the page.
+                CardWebPreview(body)
+            } else {
+                Text(
+                    body?.preview ?: "Loading…",
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = n.secondary,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
         val targets = body?.unsubscribe ?: s.unsubscribe
         if (interactive && targets.isNotEmpty()) {
             Spacer(Modifier.height(12.dp))
             UnsubscribeButton(s, targets, onMail = { vm.unsubscribeByMail(s, it) }, modifier = Modifier.fillMaxWidth())
         }
+    }
+}
+
+@Composable
+private fun CardWebPreview(body: app.swipemail.mail.MailBody) {
+    val html = remember(body) { wrapHtml(body) }
+    val shape = RoundedCornerShape(10.dp)
+    Box(Modifier.fillMaxSize().clip(shape).background(Color.White, shape)) {
+        AndroidView(
+            modifier = Modifier.fillMaxSize(),
+            factory = { c ->
+                WebView(c).apply {
+                    isVerticalScrollBarEnabled = false
+                    isHorizontalScrollBarEnabled = false
+                    settings.javaScriptEnabled = false
+                    settings.loadWithOverviewMode = true
+                    settings.useWideViewPort = true
+                    setBackgroundColor(android.graphics.Color.WHITE)
+                }
+            },
+            update = { wv ->
+                if (wv.tag != html) {
+                    wv.tag = html
+                    wv.loadDataWithBaseURL(null, html, "text/html", "utf-8", null)
+                }
+            },
+        )
+        // Fade at the bottom: there's more if you open it.
+        Box(
+            Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(56.dp)
+                .background(Brush.verticalGradient(listOf(Color.White.copy(alpha = 0f), Color.White))),
+        )
+        // Transparent layer on top: takes the touches so the WebView never scrolls or opens links,
+        // and the card's swipe/tap handlers get them instead.
+        Box(
+            Modifier.matchParentSize().pointerInput(Unit) {
+                awaitPointerEventScope { while (true) awaitPointerEvent() }
+            },
+        )
     }
 }
 

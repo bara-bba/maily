@@ -120,9 +120,10 @@ data class MailBody(
     val unsubscribe: List<UnsubscribeTarget>,
     val attachments: List<Attachment>,
 ) {
+    /** Readable snippet: prefers the HTML version, hides tracking links and divider lines. */
     val preview: String by lazy {
-        val src = text ?: html?.let { htmlToText(it) } ?: ""
-        src.replace(Regex("\\s+"), " ").trim().take(400)
+        val src = html?.let { htmlToText(it) } ?: text ?: ""
+        cleanPreview(src).take(600)
     }
 
     fun toJson(): JSONObject = JSONObject()
@@ -161,9 +162,24 @@ data class OutgoingMail(
 internal fun JSONArray?.strings(): List<String> =
     if (this == null) emptyList() else (0 until length()).map { getString(it) }
 
-internal fun htmlToText(html: String): String = html
-    .replace(Regex("(?is)<(style|script|head)[^>]*>.*?</\\1>"), " ")
-    .replace(Regex("(?i)<br\\s*/?>|</p>|</div>|</tr>"), "\n")
-    .replace(Regex("<[^>]+>"), " ")
-    .replace("&nbsp;", " ").replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">")
-    .replace("&quot;", "\"").replace("&#39;", "'")
+private val urlInText = Regex("""https?://([^/\s<>"]+)[^\s<>"]*""")
+
+/** Collapse whitespace, drop "=====" / "-----" rule lines, shorten URLs to their domain. */
+internal fun cleanPreview(src: String): String = src
+    .lines()
+    .map { it.trim() }
+    .filterNot { it.isEmpty() || it.all { c -> c in "=-_*~#.·•|" || c.isWhitespace() } }
+    .joinToString(" ")
+    .replace(urlInText) { m -> if (m.value.length > 40) "[" + m.groupValues[1].removePrefix("www.") + "]" else m.value }
+    .replace(Regex("[=\\-_*]{4,}"), " ")
+    .replace(Regex("\\s+"), " ")
+    .trim()
+
+/** HTML → readable text (entities decoded, styles/scripts dropped). */
+internal fun htmlToText(html: String): String {
+    val stripped = html
+        .replace(Regex("(?is)<(style|script|head|title)[^>]*>.*?</\\1>"), " ")
+        .replace(Regex("(?is)<!--.*?-->"), " ")
+    return android.text.Html.fromHtml(stripped, android.text.Html.FROM_HTML_MODE_COMPACT).toString()
+        .replace('\uFFFC', ' ') // image placeholders
+}

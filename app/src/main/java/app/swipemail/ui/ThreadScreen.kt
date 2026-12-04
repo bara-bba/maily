@@ -307,7 +307,7 @@ private fun escape(s: String) = s.replace("&", "&amp;").replace("<", "&lt;").rep
 
 private val urlRegex = Regex("""https?://[^\s<>"]+""")
 
-private fun wrapHtml(b: MailBody): String {
+internal fun wrapHtml(b: MailBody): String {
     val content = b.html ?: ("<div class='plain'>" +
         urlRegex.replace(escape(b.text.orEmpty())) { "<a href=\"${it.value}\">${it.value}</a>" } + "</div>")
     return """
