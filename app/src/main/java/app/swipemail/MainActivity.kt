@@ -65,7 +65,7 @@ class MainActivity : ComponentActivity() {
         Notifier.ensureChannel(this)
         openKey.value = intent?.getStringExtra(Notifier.EXTRA_KEY)
         setContent {
-            MailyTheme { App(openKey.value) { openKey.value = null } }
+            MailyTheme { App(openKey.value, onOpenKeyHandled = { openKey.value = null }) }
         }
     }
 
