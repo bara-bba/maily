@@ -26,7 +26,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.ArrowForward
 import androidx.compose.material.icons.outlined.Delete
-import androidx.compose.material.icons.outlined.DriveFileMove
+import androidx.compose.material.icons.automirrored.outlined.DriveFileMove
 import androidx.compose.material.icons.outlined.OpenInFull
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
@@ -75,7 +75,7 @@ fun TriageScreen(vm: MailViewModel, onBack: () -> Unit, onOpen: (MailSummary) ->
 
     val top = deck.getOrNull(0)
     var moveTarget by remember { mutableStateOf<MailSummary?>(null) }
-    moveTarget?.let { FolderSheet(vm, it, onDismiss = { moveTarget = null }) }
+    moveTarget?.let { FolderSheet(vm, listOf(it), onDismiss = { moveTarget = null }) }
     val next = deck.getOrNull(1)
 
     // Prefetch bodies for the current and next card.
@@ -113,7 +113,7 @@ fun TriageScreen(vm: MailViewModel, onBack: () -> Unit, onOpen: (MailSummary) ->
                 key(top.key) {
                     SwipeableCard(
                         widthPx = widthPx,
-                        onDelete = { vm.delete(top) },
+                        onDelete = { vm.delete(listOf(top)) },
                         onSkip = { vm.skip(top) },
                         onMove = { moveTarget = top },
                     ) { fx, fy ->
@@ -141,9 +141,9 @@ fun TriageScreen(vm: MailViewModel, onBack: () -> Unit, onOpen: (MailSummary) ->
                 horizontalArrangement = Arrangement.SpaceEvenly,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                RoundAction(Icons.Outlined.Delete, "Delete", DangerRed) { vm.delete(top) }
+                RoundAction(Icons.Outlined.Delete, "Delete", DangerRed) { vm.delete(listOf(top)) }
                 RoundAction(Icons.Outlined.OpenInFull, "Open", n.secondary) { onOpen(top) }
-                RoundAction(Icons.Outlined.DriveFileMove, "Move", n.text) { moveTarget = top }
+                RoundAction(Icons.AutoMirrored.Outlined.DriveFileMove, "Move", n.text) { moveTarget = top }
                 RoundAction(Icons.AutoMirrored.Outlined.ArrowForward, "Skip", SkipBlue) { vm.skip(top) }
             }
         }

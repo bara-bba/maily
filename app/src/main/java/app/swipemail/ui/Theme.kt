@@ -44,6 +44,7 @@ val LocalNeutrals = staticCompositionLocalOf { LightNeutrals }
 
 val DangerRed = Color(0xFFE03E3E)
 val SkipBlue = Color(0xFF2383E2)
+val StarYellow = Color(0xFFE0A800)
 
 @Composable
 fun MailyTheme(content: @Composable () -> Unit) {

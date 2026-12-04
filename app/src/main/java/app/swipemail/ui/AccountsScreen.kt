@@ -99,7 +99,7 @@ fun AccountsScreen(vm: MailViewModel, onBack: () -> Unit, onAddImap: () -> Unit)
                 Text("  Add IMAP / SMTP account")
             }
             Text(
-                "Tap an account to rename it. The name appears in the inbox filter.",
+                "Tap an account to change its name or signature.",
                 style = MaterialTheme.typography.labelMedium, color = n.tertiary,
             )
         }
@@ -116,11 +116,18 @@ fun AccountsScreen(vm: MailViewModel, onBack: () -> Unit, onAddImap: () -> Unit)
     }
     rename?.let { a ->
         var name by remember(a.id) { mutableStateOf(a.displayName) }
+        var signature by remember(a.id) { mutableStateOf(a.signature) }
         AlertDialog(
             onDismissRequest = { rename = null },
-            title = { Text("Account name") },
-            text = { OutlinedTextField(name, { name = it }, singleLine = true) },
-            confirmButton = { TextButton(onClick = { vm.renameAccount(a, name); rename = null }) { Text("Save") } },
+            title = { Text(a.email) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    OutlinedTextField(name, { name = it }, singleLine = true, label = { Text("Account name") })
+                    OutlinedTextField(signature, { signature = it }, minLines = 3, label = { Text("Signature") },
+                        placeholder = { Text("Your name\nSent from Maily") })
+                }
+            },
+            confirmButton = { TextButton(onClick = { vm.updateAccount(a, name, signature); rename = null }) { Text("Save") } },
             dismissButton = { TextButton(onClick = { rename = null }) { Text("Cancel") } },
         )
     }

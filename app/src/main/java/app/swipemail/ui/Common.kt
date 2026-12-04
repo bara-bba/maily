@@ -9,6 +9,8 @@ import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -53,6 +55,35 @@ fun shortDate(d: Date?): String {
 
 fun longDate(d: Date?): String =
     d?.let { SimpleDateFormat("EEE d MMM yyyy, HH:mm", Locale.getDefault()).format(it) } ?: ""
+
+/** Open a downloaded file in whatever app handles its type. */
+fun openFile(context: Context, file: java.io.File, mime: String) {
+    val uri = androidx.core.content.FileProvider.getUriForFile(context, context.packageName + ".files", file)
+    val intent = Intent(Intent.ACTION_VIEW).setDataAndType(uri, mime.ifBlank { "*/*" })
+        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+    try {
+        context.startActivity(Intent.createChooser(intent, file.name).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    } catch (_: ActivityNotFoundException) {
+        Toast.makeText(context, "No app can open this file", Toast.LENGTH_SHORT).show()
+    }
+}
+
+@Composable
+fun EmptyState(title: String, subtitle: String, action: String?, onAction: (() -> Unit)?) {
+    val n = LocalNeutrals.current
+    androidx.compose.foundation.layout.Column(
+        Modifier.fillMaxSize().padding(32.dp),
+        verticalArrangement = androidx.compose.foundation.layout.Arrangement.Center,
+        horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally,
+    ) {
+        Text(title, style = androidx.compose.material3.MaterialTheme.typography.titleLarge)
+        Text(subtitle, style = androidx.compose.material3.MaterialTheme.typography.bodyMedium, color = n.secondary,
+            modifier = Modifier.padding(top = 6.dp))
+        if (action != null && onAction != null) {
+            TextButton(onClick = onAction, modifier = Modifier.padding(top = 12.dp)) { Text(action) }
+        }
+    }
+}
 
 fun openInBrowser(context: Context, url: String) {
     try {

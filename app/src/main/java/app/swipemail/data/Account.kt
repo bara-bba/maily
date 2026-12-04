@@ -17,6 +17,8 @@ data class Account(
     val username: String,
     /** Index into [AccountColors]. */
     val colorIndex: Int,
+    /** Appended to new messages, replies and forwards. */
+    val signature: String = "",
 ) {
     val isGmail: Boolean get() = imapHost.equals("imap.gmail.com", ignoreCase = true)
 
@@ -31,6 +33,7 @@ data class Account(
         .put("smtpPort", smtpPort)
         .put("username", username)
         .put("colorIndex", colorIndex)
+        .put("signature", signature)
 
     companion object {
         fun fromJson(o: JSONObject) = Account(
@@ -44,6 +47,7 @@ data class Account(
             smtpPort = o.getInt("smtpPort"),
             username = o.getString("username"),
             colorIndex = o.optInt("colorIndex", 0),
+            signature = o.optString("signature", ""),
         )
     }
 }

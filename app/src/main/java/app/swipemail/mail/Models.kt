@@ -1,0 +1,169 @@
+package app.swipemail.mail
+
+import org.json.JSONArray
+import org.json.JSONObject
+import java.util.Date
+
+enum class FolderRole { INBOX, SENT, DRAFTS, TRASH, JUNK, ARCHIVE, ALL, FLAGGED, IMPORTANT, NONE }
+
+data class MailFolder(
+    /** IMAP name used on the server, e.g. "Work/Clients" or "[Gmail]/Sent Mail". */
+    val fullName: String,
+    /** Last path segment, for display. */
+    val name: String,
+    /** Parent path for display ("" for top level). */
+    val path: String,
+    val role: FolderRole,
+) {
+    val displayName: String
+        get() = when (role) {
+            FolderRole.INBOX -> "Inbox"
+            FolderRole.SENT -> "Sent"
+            FolderRole.DRAFTS -> "Drafts"
+            FolderRole.TRASH -> "Trash"
+            FolderRole.JUNK -> "Spam"
+            FolderRole.ARCHIVE -> "Archive"
+            FolderRole.ALL -> "All mail"
+            FolderRole.FLAGGED -> "Starred"
+            FolderRole.IMPORTANT -> "Important"
+            FolderRole.NONE -> name
+        }
+
+    fun toJson(): JSONObject = JSONObject().put("f", fullName).put("n", name).put("p", path).put("r", role.name)
+
+    companion object {
+        fun fromJson(o: JSONObject) = MailFolder(
+            o.getString("f"), o.getString("n"), o.optString("p"),
+            runCatching { FolderRole.valueOf(o.getString("r")) }.getOrDefault(FolderRole.NONE),
+        )
+    }
+}
+
+/** Which list is on screen. accountId == null means "all inboxes". */
+data class FolderRef(val accountId: String?, val folder: String) {
+    companion object {
+        val AllInboxes = FolderRef(null, "INBOX")
+    }
+}
+
+data class MailSummary(
+    val accountId: String,
+    val folder: String,
+    val uid: Long,
+    val fromName: String,
+    val fromAddress: String,
+    /** Formatted "Name <addr>" strings. */
+    val to: List<String>,
+    val cc: List<String>,
+    val subject: String,
+    val date: Date?,
+    val seen: Boolean,
+    val flagged: Boolean,
+    val hasAttachments: Boolean,
+    val messageId: String?,
+    val inReplyTo: String?,
+    val references: List<String>,
+    val unsubscribe: List<UnsubscribeTarget>,
+) {
+    val key: String get() = "$accountId|$folder|$uid"
+
+    fun toJson(): JSONObject = JSONObject()
+        .put("a", accountId).put("f", folder).put("u", uid)
+        .put("fn", fromName).put("fa", fromAddress)
+        .put("to", JSONArray(to)).put("cc", JSONArray(cc))
+        .put("s", subject).put("d", date?.time ?: 0L)
+        .put("seen", seen).put("flag", flagged).put("att", hasAttachments)
+        .put("mid", messageId ?: "").put("irt", inReplyTo ?: "")
+        .put("refs", JSONArray(references))
+        .put("unsub", JSONArray(unsubscribe.map { it.encode() }))
+
+    companion object {
+        fun fromJson(o: JSONObject) = MailSummary(
+            accountId = o.getString("a"),
+            folder = o.getString("f"),
+            uid = o.getLong("u"),
+            fromName = o.optString("fn"),
+            fromAddress = o.optString("fa"),
+            to = o.optJSONArray("to").strings(),
+            cc = o.optJSONArray("cc").strings(),
+            subject = o.optString("s"),
+            date = o.optLong("d").takeIf { it > 0 }?.let { Date(it) },
+            seen = o.optBoolean("seen"),
+            flagged = o.optBoolean("flag"),
+            hasAttachments = o.optBoolean("att"),
+            messageId = o.optString("mid").ifBlank { null },
+            inReplyTo = o.optString("irt").ifBlank { null },
+            references = o.optJSONArray("refs").strings(),
+            unsubscribe = o.optJSONArray("unsub").strings().mapNotNull { UnsubscribeTarget.decode(it) },
+        )
+    }
+}
+
+data class Attachment(
+    /** Path of indices into the MIME tree, e.g. "1.2". */
+    val partPath: String,
+    val name: String,
+    val mime: String,
+    val size: Long,
+) {
+    fun toJson(): JSONObject = JSONObject().put("p", partPath).put("n", name).put("m", mime).put("s", size)
+
+    companion object {
+        fun fromJson(o: JSONObject) = Attachment(o.getString("p"), o.getString("n"), o.optString("m"), o.optLong("s"))
+    }
+}
+
+data class MailBody(
+    val html: String?,
+    val text: String?,
+    /** Header targets first, then links found in the body. */
+    val unsubscribe: List<UnsubscribeTarget>,
+    val attachments: List<Attachment>,
+) {
+    val preview: String by lazy {
+        val src = text ?: html?.let { htmlToText(it) } ?: ""
+        src.replace(Regex("\\s+"), " ").trim().take(400)
+    }
+
+    fun toJson(): JSONObject = JSONObject()
+        .put("h", html ?: JSONObject.NULL).put("t", text ?: JSONObject.NULL)
+        .put("unsub", JSONArray(unsubscribe.map { it.encode() }))
+        .put("att", JSONArray(attachments.map { it.toJson() }))
+
+    companion object {
+        fun fromJson(o: JSONObject) = MailBody(
+            html = if (o.isNull("h")) null else o.getString("h"),
+            text = if (o.isNull("t")) null else o.getString("t"),
+            unsubscribe = o.optJSONArray("unsub").strings().mapNotNull { UnsubscribeTarget.decode(it) },
+            attachments = o.optJSONArray("att")?.let { a -> (0 until a.length()).map { Attachment.fromJson(a.getJSONObject(it)) } }
+                ?: emptyList(),
+        )
+    }
+}
+
+/** One page of a folder listing. */
+data class Page(val uidValidity: Long, val items: List<MailSummary>, val hasMore: Boolean)
+
+/** Attachment bytes ready to send. */
+class OutAttachment(val name: String, val mime: String, val bytes: ByteArray)
+
+data class OutgoingMail(
+    val to: String,
+    val cc: String,
+    val bcc: String,
+    val subject: String,
+    val body: String,
+    val inReplyTo: String?,
+    val references: List<String>,
+    val attachments: List<OutAttachment>,
+)
+
+internal fun JSONArray?.strings(): List<String> =
+    if (this == null) emptyList() else (0 until length()).map { getString(it) }
+
+internal fun htmlToText(html: String): String = html
+    .replace(Regex("(?is)<(style|script|head)[^>]*>.*?</\\1>"), " ")
+    .replace(Regex("(?i)<br\\s*/?>|</p>|</div>|</tr>"), "\n")
+    .replace(Regex("<[^>]+>"), " ")
+    .replace("&nbsp;", " ").replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">")
+    .replace("&quot;", "\"").replace("&#39;", "'")

@@ -22,9 +22,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
-import androidx.compose.material.icons.outlined.Archive
 import androidx.compose.material.icons.outlined.Refresh
-import androidx.compose.material.icons.outlined.Report
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -49,6 +47,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.swipemail.data.AccountColors
+import app.swipemail.mail.FolderRole
 import app.swipemail.mail.MailFolder
 import app.swipemail.mail.MailSummary
 
@@ -56,9 +55,10 @@ private val ArchiveGray = Color(0xFF787774)
 private val JunkBrown = Color(0xFF9F6B53)
 
 /** Stable color per folder: same name → same color, every time. */
-fun folderColor(f: MailFolder): Color = when (f.special) {
-    "archive" -> ArchiveGray
-    "junk" -> JunkBrown
+fun folderColor(f: MailFolder): Color = when (f.role) {
+    FolderRole.ARCHIVE, FolderRole.ALL -> ArchiveGray
+    FolderRole.JUNK -> JunkBrown
+    FolderRole.INBOX -> SkipBlue
     else -> Color(AccountColors[(f.fullName.lowercase().hashCode() and 0x7fffffff) % AccountColors.size])
 }
 
@@ -70,13 +70,15 @@ fun folderColor(f: MailFolder): Color = when (f.special) {
 @Composable
 fun FolderSheet(
     vm: MailViewModel,
-    summary: MailSummary,
+    items: List<MailSummary>,
     onDismiss: () -> Unit,
     onMoved: () -> Unit = {},
 ) {
+    val summary = items.firstOrNull() ?: return
+    val hiddenRoles = setOf(FolderRole.DRAFTS, FolderRole.SENT, FolderRole.ALL, FolderRole.FLAGGED, FolderRole.IMPORTANT, FolderRole.TRASH)
     val n = LocalNeutrals.current
     val all by vm.folders.collectAsStateWithLifecycle()
-    val folders = all[summary.accountId]
+    val folders = all[summary.accountId]?.filter { it.role !in hiddenRoles && it.fullName != summary.folder }
     var query by remember { mutableStateOf("") }
     var creating by remember { mutableStateOf(false) }
     val state = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -93,7 +95,7 @@ fun FolderSheet(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text("Move to", style = MaterialTheme.typography.titleLarge)
-                    Text(summary.subject, style = MaterialTheme.typography.bodyMedium, color = n.secondary,
+                    Text(if (items.size == 1) summary.subject else "${items.size} emails", style = MaterialTheme.typography.bodyMedium, color = n.secondary,
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 IconButton(onClick = { vm.loadFolders(summary.accountId, force = true) }) {
@@ -116,7 +118,7 @@ fun FolderSheet(
                     )
                 }
                 val shown = folders.filter {
-                    query.isBlank() || it.name.contains(query, true) || it.path.contains(query, true)
+                    query.isBlank() || it.displayName.contains(query, true) || it.path.contains(query, true)
                 }
                 FlowRow(
                     Modifier.fillMaxWidth().heightIn(max = 420.dp).verticalScroll(rememberScrollState()),
@@ -124,7 +126,7 @@ fun FolderSheet(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     shown.forEach { f ->
-                        FolderChip(f) { vm.moveTo(summary, f); onDismiss(); onMoved() }
+                        FolderChip(f) { vm.moveTo(items, f); onDismiss(); onMoved() }
                     }
                     NewFolderChip { creating = true }
                 }
@@ -149,7 +151,7 @@ fun FolderSheet(
             confirmButton = {
                 TextButton(
                     enabled = name.isNotBlank(),
-                    onClick = { vm.createFolderAndMove(summary, name); creating = false; onDismiss(); onMoved() },
+                    onClick = { vm.createFolderAndMove(items, name); creating = false; onDismiss(); onMoved() },
                 ) { Text("Create & move") }
             },
             dismissButton = { TextButton(onClick = { creating = false }) { Text("Cancel") } },
@@ -170,13 +172,10 @@ private fun FolderChip(f: MailFolder, onClick: () -> Unit) {
             .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        when (f.special) {
-            "archive" -> Icon(Icons.Outlined.Archive, null, tint = c, modifier = Modifier.size(16.dp))
-            "junk" -> Icon(Icons.Outlined.Report, null, tint = c, modifier = Modifier.size(16.dp))
-            else -> Box(Modifier.size(10.dp).background(c, CircleShape))
-        }
+        if (f.role == FolderRole.NONE) Box(Modifier.size(10.dp).background(c, CircleShape))
+        else Icon(roleIcon(f.role), null, tint = c, modifier = Modifier.size(16.dp))
         Column(Modifier.padding(start = 8.dp)) {
-            Text(f.name, style = MaterialTheme.typography.bodyMedium, color = n.text, maxLines = 1)
+            Text(f.displayName, style = MaterialTheme.typography.bodyMedium, color = n.text, maxLines = 1)
             if (f.path.isNotBlank()) {
                 Text(f.path, style = MaterialTheme.typography.labelMedium, color = n.tertiary, maxLines = 1)
             }

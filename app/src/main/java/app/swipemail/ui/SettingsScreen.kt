@@ -1,0 +1,110 @@
+package app.swipemail.ui
+
+import android.Manifest
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.swipemail.sync.Notifier
+
+@Composable
+fun SettingsScreen(vm: MailViewModel, onBack: () -> Unit) {
+    val n = LocalNeutrals.current
+    val s by vm.settings.collectAsStateWithLifecycle()
+    val ctx = LocalContext.current
+    val askPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        vm.updateSettings { it.copy(notifications = granted) }
+    }
+
+    Column(Modifier.fillMaxSize()) {
+        Row(Modifier.fillMaxWidth().padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Back") }
+            Text("Settings", style = MaterialTheme.typography.titleLarge)
+        }
+        HorizontalDivider(color = n.divider)
+        Column(Modifier.verticalScroll(rememberScrollState())) {
+            ToggleRow(
+                "New mail notifications",
+                "Checks your inboxes in the background, even when Maily is closed.",
+                s.notifications,
+            ) { on ->
+                if (on && Build.VERSION.SDK_INT >= 33 && !Notifier.canNotify(ctx)) {
+                    askPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+                } else {
+                    vm.updateSettings { it.copy(notifications = on) }
+                }
+            }
+            if (s.notifications) {
+                Column(Modifier.padding(horizontal = 20.dp, vertical = 4.dp)) {
+                    Text("Check every", style = MaterialTheme.typography.bodyMedium, color = n.secondary)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 6.dp)) {
+                        listOf(15, 30, 60).forEach { m ->
+                            FilterChip(
+                                selected = s.checkMinutes == m,
+                                onClick = { vm.updateSettings { it.copy(checkMinutes = m) } },
+                                label = { Text(if (m < 60) "$m min" else "1 hour") },
+                                shape = RoundedCornerShape(6.dp),
+                            )
+                        }
+                    }
+                    Text(
+                        "Android may delay checks to save battery. 15 minutes is the shortest interval it allows.",
+                        style = MaterialTheme.typography.labelMedium, color = n.tertiary, modifier = Modifier.padding(top = 6.dp),
+                    )
+                    TextButton(onClick = { vm.checkNow() }, modifier = Modifier.padding(top = 4.dp)) { Text("Check now") }
+                }
+            }
+            HorizontalDivider(color = n.divider)
+            ToggleRow(
+                "Group into conversations",
+                "Show replies together in one thread, like Gmail.",
+                s.conversations,
+            ) { on -> vm.updateSettings { it.copy(conversations = on) } }
+            HorizontalDivider(color = n.divider)
+            val version = runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName }.getOrNull()
+            Text("Maily ${version ?: ""}", style = MaterialTheme.typography.labelMedium, color = n.tertiary,
+                modifier = Modifier.padding(20.dp))
+        }
+    }
+}
+
+@Composable
+private fun ToggleRow(title: String, subtitle: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    val n = LocalNeutrals.current
+    Row(
+        Modifier.fillMaxWidth().clickable { onChange(!checked) }.padding(horizontal = 20.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.titleMedium)
+            Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = n.secondary)
+        }
+        Switch(checked = checked, onCheckedChange = onChange)
+    }
+}

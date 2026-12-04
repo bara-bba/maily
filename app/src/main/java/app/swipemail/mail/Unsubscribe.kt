@@ -6,6 +6,22 @@ import java.net.URLDecoder
 sealed class UnsubscribeTarget {
     data class Web(val url: String) : UnsubscribeTarget()
     data class Mail(val to: String, val subject: String, val body: String) : UnsubscribeTarget()
+
+    fun encode(): String = when (this) {
+        is Web -> "web\u0000$url"
+        is Mail -> "mail\u0000$to\u0000$subject\u0000$body"
+    }
+
+    companion object {
+        fun decode(s: String): UnsubscribeTarget? {
+            val p = s.split('\u0000')
+            return when {
+                p.size == 2 && p[0] == "web" -> Web(p[1])
+                p.size == 4 && p[0] == "mail" -> Mail(p[1], p[2], p[3])
+                else -> null
+            }
+        }
+    }
 }
 
 object Unsubscribe {
