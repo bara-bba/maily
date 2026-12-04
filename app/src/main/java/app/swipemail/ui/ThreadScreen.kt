@@ -307,12 +307,25 @@ private fun escape(s: String) = s.replace("&", "&amp;").replace("<", "&lt;").rep
 
 private val urlRegex = Regex("""https?://[^\s<>"]+""")
 
+private val fixedWidthAttr = Regex("""(?i)\bwidth\s*=\s*["']?(\d{3,4})(?![\d%])""")
+private val fixedWidthCss = Regex("""(?i)(?<![-\w])(?:min-)?width\s*:\s*(\d{3,4})px""")
+
+/** Widest fixed layout width in a designed email (e.g. 600 for most newsletters), or null. */
+private fun designWidth(html: String): Int? =
+    (fixedWidthAttr.findAll(html) + fixedWidthCss.findAll(html))
+        .mapNotNull { it.groupValues[1].toIntOrNull() }
+        .filter { it in 420..1200 }
+        .maxOrNull()
+
 internal fun wrapHtml(b: MailBody): String {
+    // Designed emails (fixed 600px tables etc.) get a viewport of that width, which the WebView
+    // then zooms to fit the screen. Simple emails use the device width so text stays readable.
+    val viewport = b.html?.let(::designWidth)?.let { "width=${it + 32}" } ?: "width=device-width, initial-scale=1"
     val content = b.html ?: ("<div class='plain'>" +
         urlRegex.replace(escape(b.text.orEmpty())) { "<a href=\"${it.value}\">${it.value}</a>" } + "</div>")
     return """
         <!DOCTYPE html><html><head>
-        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <meta name="viewport" content="$viewport">
         <style>
           html, body { margin: 0; padding: 0; background: #fff; }
           body { padding: 8px 16px; font-family: -apple-system, Roboto, sans-serif; color: #37352F;

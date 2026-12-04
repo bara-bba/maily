@@ -85,7 +85,8 @@ fun TriageScreen(vm: MailViewModel, onBack: () -> Unit, onOpen: (MailSummary) ->
     // Prefetch bodies for the current and next card.
     // Download the current card and the next few ahead, so swiping never waits on the network.
     LaunchedEffect(top?.key) {
-        deck.take(4).forEach { vm.loadBody(it) }
+        top?.let { vm.loadBody(it) }
+        deck.drop(1).take(3).forEach { vm.loadBody(it, prefetch = true) }
     }
 
     Column(Modifier.fillMaxSize()) {

@@ -11,8 +11,12 @@ import com.sun.mail.util.MailConnectException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
 import java.util.Date
@@ -63,10 +67,14 @@ fun Throwable.isOffline(): Boolean {
 class MailClient(private val context: Context, private val accounts: AccountStore) {
 
     private val stores = ConcurrentHashMap<String, IMAPStore>()
-    private val locks = ConcurrentHashMap<String, Mutex>()
+    private val connectLocks = ConcurrentHashMap<String, Mutex>()
+    private val permits = ConcurrentHashMap<String, Semaphore>()
     private val folderCache = ConcurrentHashMap<String, List<MailFolder>>()
 
-    private fun lock(a: Account) = locks.getOrPut(a.id) { Mutex() }
+    private fun connectLock(a: Account) = connectLocks.getOrPut(a.id) { Mutex() }
+    private fun permits(a: Account) = permits.getOrPut(a.id) { Semaphore(PARALLEL) }
+
+    private suspend fun connectShared(a: Account): IMAPStore = connectLock(a).withLock { connect(a) }
 
     private suspend fun secret(a: Account): String = when (a.authType) {
         AuthType.PASSWORD -> accounts.password(a.id) ?: error("No password stored for ${a.email}")
@@ -86,6 +94,10 @@ class MailClient(private val context: Context, private val accounts: AccountStor
         p["mail.$proto.writetimeout"] = "40000"
         // Reading a body must not mark the message as read.
         p["mail.$proto.peek"] = "true"
+        // Fetch each part in one request instead of 16 KB chunks (huge win on mobile latency).
+        p["mail.$proto.partialfetch"] = "false"
+        // Each open folder gets its own connection, so several requests can run at once.
+        p["mail.$proto.connectionpoolsize"] = "$PARALLEL"
         if (proto == "imap") {
             p["mail.imap.starttls.enable"] = "true"
             p["mail.imap.starttls.required"] = "true"
@@ -120,18 +132,24 @@ class MailClient(private val context: Context, private val accounts: AccountStor
         return store
     }
 
+    /** Up to [PARALLEL] requests per account at once, sharing one logged-in store. */
     private suspend fun <T> withStore(a: Account, block: (IMAPStore) -> T): T =
         withContext(Dispatchers.IO) {
-            lock(a).withLock {
-                val store = connect(a)
+            permits(a).withPermit {
+                val store = connectShared(a)
                 try {
                     block(store)
                 } catch (e: MessagingException) {
-                    // Dropped connection (sleep, network change): reconnect once and retry.
+                    // Only a dropped connection (sleep, network change) is worth one reconnect + retry.
                     if (e is AuthenticationFailedException) throw e
-                    runCatching { store.close() }
-                    stores.remove(a.id)
-                    block(connect(a))
+                    if (store.isConnected && !e.isOffline()) throw e
+                    connectLock(a).withLock {
+                        if (stores[a.id] === store) {
+                            stores.remove(a.id)
+                            runCatching { store.close() }
+                        }
+                    }
+                    block(connectShared(a))
                 }
             }
         }
@@ -318,7 +336,14 @@ class MailClient(private val context: Context, private val accounts: AccountStor
 
     suspend fun loadBody(a: Account, folder: String, uid: Long): MailBody = withStore(a) { store ->
         store.inFolder(folder, Folder.READ_ONLY) { f ->
-            val m = f.getMessageByUID(uid) ?: throw MessagingException("Message no longer exists")
+            val remote = f.getMessageByUID(uid) ?: throw MessagingException("Message no longer exists")
+            // Normal-size mail: download it in ONE request and parse on the phone, instead of
+            // a round trip per part (HTML, text, every inline image). Huge mail: per part.
+            val m: Message = if (remote.size in 0..WHOLE_FETCH_LIMIT) {
+                val raw = ByteArrayOutputStream(maxOf(remote.size, 1024))
+                remote.writeTo(raw)
+                MimeMessage(Session.getInstance(Properties()), ByteArrayInputStream(raw.toByteArray()))
+            } else remote
             val parts = Parts()
             walk(m, "", parts)
             var html = parts.html
@@ -532,6 +557,13 @@ class MailClient(private val context: Context, private val accounts: AccountStor
                 f.appendMessages(arrayOf(msg)); null
             }
         }
+    }
+
+    companion object {
+        /** Parallel IMAP connections per account. */
+        const val PARALLEL = 4
+        /** Messages up to this size are downloaded whole for display. */
+        const val WHOLE_FETCH_LIMIT = 2_000_000
     }
 
     /** Permanently remove an old copy of a draft. */

@@ -48,6 +48,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.text.SimpleDateFormat
@@ -355,22 +356,32 @@ class MailViewModel(app: Application) : AndroidViewModel(app) {
         return (base + extra).distinctBy { it.messageId ?: it.key }.sortedBy { it.date }
     }
 
-    fun loadBody(s: MailSummary) {
-        if (_bodies.value.containsKey(s.key)) return
+    private val bodyLoading = mutableSetOf<String>()
+    /** Look-ahead downloads share 2 slots so the email you opened always goes first. */
+    private val prefetchSlots = kotlinx.coroutines.sync.Semaphore(2)
+
+    fun loadBody(s: MailSummary, prefetch: Boolean = false) {
+        if (_bodies.value.containsKey(s.key) || s.key in bodyLoading) return
         val a = store.get(s.accountId) ?: return
+        bodyLoading += s.key
         viewModelScope.launch {
-            val cached = withContext(Dispatchers.IO) { cache.loadBody(s.key) }
-            if (cached != null) {
-                _bodies.update { it + (s.key to cached) }
-                return@launch
-            }
             try {
-                val b = client.loadBody(a, s.folder, s.uid)
+                val cached = withContext(Dispatchers.IO) { cache.loadBody(s.key) }
+                if (cached != null) {
+                    _bodies.update { it + (s.key to cached) }
+                    return@launch
+                }
+                val b = if (prefetch) prefetchSlots.withPermit { client.loadBody(a, s.folder, s.uid) }
+                else client.loadBody(a, s.folder, s.uid)
                 _bodies.update { it + (s.key to b) }
                 withContext(Dispatchers.IO) { cache.saveBody(s.key, b) }
             } catch (e: Exception) {
-                if (e.isOffline()) _messages.tryEmit("Offline: this message isn't saved on the phone yet")
-                else _messages.tryEmit("Couldn't load message: ${e.message}")
+                if (!prefetch) {
+                    if (e.isOffline()) _messages.tryEmit("Offline: this message isn't saved on the phone yet")
+                    else _messages.tryEmit("Couldn't load message: ${e.message}")
+                }
+            } finally {
+                bodyLoading -= s.key
             }
         }
     }
