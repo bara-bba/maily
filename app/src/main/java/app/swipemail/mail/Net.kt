@@ -16,9 +16,55 @@ import javax.net.SocketFactory
  * connections, using whichever answers first. Plain java.net only tries the first address,
  * so a broken IPv6 route on mobile data means a timeout even though IPv4 would work.
  */
+/**
+ * Fallback DNS: when the phone's resolver can't find a mail server (a DNS blocker such as
+ * AdGuard/Pi-hole, or a Private DNS provider filtering mail hosts), ask Cloudflare / Google
+ * directly over HTTPS by IP address. Results are cached for 10 minutes.
+ */
+object DohResolver {
+    private val cache = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, List<InetAddress>>>()
+    private val servers = listOf(
+        "https://1.1.1.1/dns-query?type=A&name=",
+        "https://8.8.8.8/resolve?type=A&name=",
+    )
+
+    fun resolve(host: String): List<InetAddress> {
+        cache[host]?.let { (t, a) -> if (System.currentTimeMillis() - t < 600_000) return a }
+        for (base in servers) {
+            val addrs = runCatching {
+                val conn = java.net.URL(base + java.net.URLEncoder.encode(host, "UTF-8")).openConnection() as java.net.HttpURLConnection
+                conn.setRequestProperty("accept", "application/dns-json")
+                conn.connectTimeout = 5_000
+                conn.readTimeout = 5_000
+                try {
+                    val json = org.json.JSONObject(conn.inputStream.bufferedReader().readText())
+                    val answers = json.optJSONArray("Answer") ?: return@runCatching emptyList<InetAddress>()
+                    (0 until answers.length()).map { answers.getJSONObject(it) }
+                        .filter { it.optInt("type") == 1 }
+                        .map { InetAddress.getByAddress(host, InetAddress.getByName(it.getString("data")).address) }
+                } finally {
+                    conn.disconnect()
+                }
+            }.getOrDefault(emptyList())
+            if (addrs.isNotEmpty()) {
+                cache[host] = System.currentTimeMillis() to addrs
+                return addrs
+            }
+        }
+        return emptyList()
+    }
+
+    /** System DNS first; secure fallback only when it fails. */
+    fun lookup(host: String): List<InetAddress> = try {
+        InetAddress.getAllByName(host).toList()
+    } catch (e: java.net.UnknownHostException) {
+        resolve(host).ifEmpty { throw e }
+    }
+}
+
 object FastConnect {
     fun pick(host: String, port: Int, timeoutMs: Int): InetAddress {
-        val addrs = InetAddress.getAllByName(host).toList()
+        val addrs = DohResolver.lookup(host)
         if (addrs.size == 1) return addrs[0]
         val results = LinkedBlockingQueue<Result<InetAddress>>()
         addrs.forEachIndexed { i, addr ->
@@ -73,7 +119,12 @@ fun probeReport(host: String, port: Int): String = buildString {
     val addrs = try {
         InetAddress.getAllByName(host).toList()
     } catch (e: Exception) {
-        append("  DNS failed: ${e.message}\n"); return@buildString
+        append("  Phone DNS FAILED: ${e.message}\n")
+        append("  → a DNS blocker (AdGuard/Pi-hole/Private DNS) may be blocking $host\n")
+        val doh = DohResolver.resolve(host)
+        if (doh.isEmpty()) { append("  Fallback DNS (1.1.1.1 / 8.8.8.8): FAILED too\n"); return@buildString }
+        append("  Fallback DNS over HTTPS: OK, using it\n")
+        doh
     }
     addrs.forEach { a ->
         val kind = if (a is Inet6Address) "IPv6" else "IPv4"
