@@ -96,6 +96,9 @@ class MailClient(private val context: Context, private val accounts: AccountStor
         p["mail.$proto.peek"] = "true"
         // Fetch each part in one request instead of 16 KB chunks (huge win on mobile latency).
         p["mail.$proto.partialfetch"] = "false"
+        // Race IPv6/IPv4 addresses instead of trying only the first (broken IPv6 on mobile data).
+        p["mail.$proto.socketFactory"] = racing
+        p["mail.$proto.socketFactory.fallback"] = "false"
         // Each open folder gets its own connection, so several requests can run at once.
         p["mail.$proto.connectionpoolsize"] = "$PARALLEL"
         if (proto == "imap") {
@@ -517,6 +520,8 @@ class MailClient(private val context: Context, private val accounts: AccountStor
             p["mail.smtp.starttls.required"] = "true"
         }
         if (a.authType == AuthType.GOOGLE_OAUTH) p["mail.smtp.auth.mechanisms"] = "XOAUTH2"
+        p["mail.smtp.socketFactory"] = racing
+        p["mail.smtp.socketFactory.fallback"] = "false"
         return Session.getInstance(p)
     }
 
@@ -559,7 +564,33 @@ class MailClient(private val context: Context, private val accounts: AccountStor
         }
     }
 
+    private val racing = RacingSocketFactory()
+
+    /** Step-by-step connection report for Settings → Connection test. */
+    suspend fun diagnose(a: Account): String = withContext(Dispatchers.IO) {
+        buildString {
+            append(probeReport(a.imapHost, a.imapPort))
+            append(probeReport(a.smtpHost, a.smtpPort))
+            val t0 = System.currentTimeMillis()
+            disconnect(a.id)
+            val r = runCatching { test(a) }
+            val ms = System.currentTimeMillis() - t0
+            append(if (r.isSuccess) "IMAP login: OK (${ms} ms)\n" else "IMAP login: FAILED after ${ms} ms – ${r.exceptionOrNull()?.let { describe(it) }}\n")
+        }
+    }
+
     companion object {
+        /** Exception plus its causes, for diagnostics. */
+        fun describe(e: Throwable): String {
+            val parts = mutableListOf<String>()
+            var t: Throwable? = e
+            while (t != null && parts.size < 4) {
+                parts += "${t.javaClass.simpleName}: ${t.message}"
+                t = t.cause
+            }
+            return parts.joinToString(" ← ")
+        }
+
         /** Parallel IMAP connections per account. */
         const val PARALLEL = 4
         /** Messages up to this size are downloaded whole for display. */

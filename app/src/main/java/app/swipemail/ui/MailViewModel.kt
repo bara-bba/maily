@@ -137,6 +137,10 @@ class MailViewModel(app: Application) : AndroidViewModel(app) {
     private val _offline = MutableStateFlow<Set<String>>(emptySet())
     val offline: StateFlow<Set<String>> = _offline.asStateFlow()
 
+    /** Last network error per account, shown when the server can't be reached. */
+    private val _offlineReason = MutableStateFlow<Map<String, String>>(emptyMap())
+    val offlineReason: StateFlow<Map<String, String>> = _offlineReason.asStateFlow()
+
     /** Real errors (wrong password, server refusal), per account. */
     private val _errors = MutableStateFlow<Map<String, String>>(emptyMap())
     val errors: StateFlow<Map<String, String>> = _errors.asStateFlow()
@@ -343,6 +347,7 @@ class MailViewModel(app: Application) : AndroidViewModel(app) {
                 refreshList(a, folder, attempt + 1)
             } else {
                 _offline.update { it + a.id }
+                _offlineReason.update { it + (a.id to MailClient.describe(e)) }
             }
         }
     }
@@ -872,6 +877,14 @@ class MailViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun checkNow() = MailCheckWorker.runOnce(getApplication())
+
+    fun diagnose(accountId: String, onResult: (String) -> Unit) {
+        val a = store.get(accountId) ?: return
+        viewModelScope.launch {
+            val report = runCatching { client.diagnose(a) }.getOrElse { "Test failed: ${MailClient.describe(it)}" }
+            onResult("Phone internet: ${if (hasInternet()) "yes" else "no"}\n\n$report")
+        }
+    }
 
     // --- Accounts ----------------------------------------------------------
 

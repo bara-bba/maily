@@ -246,6 +246,8 @@ private fun StatusNotes(vm: MailViewModel) {
     val n = LocalNeutrals.current
     val offline by vm.offline.collectAsStateWithLifecycle()
     val deviceOnline by vm.deviceOnline.collectAsStateWithLifecycle()
+    val reasons by vm.offlineReason.collectAsStateWithLifecycle()
+    var showReason by remember { mutableStateOf(false) }
     val errors by vm.errors.collectAsStateWithLifecycle()
     val search by vm.search.collectAsStateWithLifecycle()
     if (offline.isNotEmpty()) {
@@ -256,8 +258,27 @@ private fun StatusNotes(vm: MailViewModel) {
                 else "  Can't reach the mail server · showing saved mail.",
                 style = MaterialTheme.typography.labelMedium, color = n.tertiary, modifier = Modifier.weight(1f),
             )
-            if (deviceOnline) TextButton(onClick = { vm.refresh() }) { Text("Retry") }
+            if (deviceOnline) {
+                TextButton(onClick = { showReason = true }) { Text("Why?") }
+                TextButton(onClick = { vm.refresh() }) { Text("Retry") }
+            }
         }
+    }
+    if (showReason) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { showReason = false },
+            title = { Text("Can't reach the mail server") },
+            text = {
+                androidx.compose.foundation.text.selection.SelectionContainer {
+                    Text(
+                        offline.joinToString("\n\n") { id -> "${vm.account(id)?.email ?: id}:\n${reasons[id] ?: "unknown error"}" } +
+                            "\n\nSettings → Connection test checks each server address.",
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                }
+            },
+            confirmButton = { TextButton(onClick = { showReason = false }) { Text("OK") } },
+        )
     }
     if (search?.local == true) {
         Text("Server unreachable · searching saved mail only", style = MaterialTheme.typography.labelMedium,

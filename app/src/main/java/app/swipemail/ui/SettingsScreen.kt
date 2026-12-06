@@ -26,6 +26,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -87,6 +88,8 @@ fun SettingsScreen(vm: MailViewModel, onBack: () -> Unit) {
                 s.conversations,
             ) { on -> vm.updateSettings { it.copy(conversations = on) } }
             HorizontalDivider(color = n.divider)
+            ConnectionTest(vm)
+            HorizontalDivider(color = n.divider)
             val version = runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName }.getOrNull()
             Text("Maily ${version ?: ""}", style = MaterialTheme.typography.labelMedium, color = n.tertiary,
                 modifier = Modifier.padding(20.dp))
@@ -106,5 +109,39 @@ private fun ToggleRow(title: String, subtitle: String, checked: Boolean, onChang
             Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = n.secondary)
         }
         Switch(checked = checked, onCheckedChange = onChange)
+    }
+}
+
+@Composable
+private fun ConnectionTest(vm: MailViewModel) {
+    val n = LocalNeutrals.current
+    val accounts by vm.accounts.collectAsStateWithLifecycle()
+    var running by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<String?>(null) }
+    var report by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<String?>(null) }
+    Column(Modifier.padding(horizontal = 20.dp, vertical = 14.dp)) {
+        Text("Connection test", style = MaterialTheme.typography.titleMedium)
+        Text("Checks every address of your mail servers and the login. Use it when Maily can't reach the server.",
+            style = MaterialTheme.typography.bodyMedium, color = n.secondary)
+        accounts.forEach { a ->
+            TextButton(
+                enabled = running == null,
+                onClick = {
+                    running = a.id
+                    vm.diagnose(a.id) { r -> report = "${a.email}\n\n$r"; running = null }
+                },
+            ) { Text(if (running == a.id) "Testing ${a.email}…" else "Test ${a.email}") }
+        }
+    }
+    report?.let { r ->
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { report = null },
+            title = { Text("Connection test") },
+            text = {
+                androidx.compose.foundation.text.selection.SelectionContainer {
+                    Text(r, style = MaterialTheme.typography.bodyMedium.copy(fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace))
+                }
+            },
+            confirmButton = { TextButton(onClick = { report = null }) { Text("OK") } },
+        )
     }
 }
