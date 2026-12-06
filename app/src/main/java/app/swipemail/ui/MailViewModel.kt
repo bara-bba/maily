@@ -2,6 +2,9 @@ package app.swipemail.ui
 
 import android.app.Application
 import android.app.PendingIntent
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.lifecycle.AndroidViewModel
@@ -195,7 +198,35 @@ class MailViewModel(app: Application) : AndroidViewModel(app) {
         accs.map { it.email.lowercase() }.toSet()
     }.stateIn(viewModelScope, SharingStarted.Eagerly, emptySet())
 
+    // --- Network state -------------------------------------------------------
+
+    private val connectivity = app.getSystemService(ConnectivityManager::class.java)
+
+    private fun hasInternet(): Boolean {
+        val caps = connectivity?.getNetworkCapabilities(connectivity.activeNetwork) ?: return false
+        return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+    }
+
+    /** Whether the phone itself has internet (as opposed to one mail server being unreachable). */
+    private val _deviceOnline = MutableStateFlow(hasInternet())
+    val deviceOnline: StateFlow<Boolean> = _deviceOnline.asStateFlow()
+
+    private val networkCallback = object : ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(network: Network) {
+            viewModelScope.launch {
+                val wasOffline = !_deviceOnline.value || _offline.value.isNotEmpty()
+                _deviceOnline.value = true
+                if (wasOffline) { delay(1_000); refresh() } // back online: sync queued changes + reload
+            }
+        }
+
+        override fun onLost(network: Network) {
+            viewModelScope.launch { _deviceOnline.value = hasInternet() }
+        }
+    }
+
     init {
+        runCatching { connectivity?.registerDefaultNetworkCallback(networkCallback) }
         accounts.value.forEach { a -> cache.loadFolders(a.id)?.let { f -> _folders.update { it + (a.id to f) } } }
         openFolder(FolderRef.AllInboxes)
         viewModelScope.launch {
@@ -243,9 +274,17 @@ class MailViewModel(app: Application) : AndroidViewModel(app) {
         _lists.update { it + (k to ListState(c.items, c.hasMore, false, c.uidValidity)) }
     }
 
+    private var lastRefresh = 0L
+
+    /** App came back to the foreground: refresh if the list is more than 30 s old. */
+    fun onResume() {
+        if (System.currentTimeMillis() - lastRefresh > 30_000) refresh()
+    }
+
     fun refresh() {
         val targets = scope(_current.value, accounts.value)
         if (targets.isEmpty()) return
+        lastRefresh = System.currentTimeMillis()
         viewModelScope.launch {
             _refreshing.value = true
             flushOps()
@@ -274,7 +313,7 @@ class MailViewModel(app: Application) : AndroidViewModel(app) {
         return items.filterNot { it.key in gone }.map { m -> flags[m.key]?.invoke(m) ?: m }
     }
 
-    private suspend fun refreshList(a: Account, folder: String) {
+    private suspend fun refreshList(a: Account, folder: String, attempt: Int = 0) {
         val k = lk(a.id, folder)
         try {
             val page = client.fetchPage(a, folder)
@@ -290,15 +329,30 @@ class MailViewModel(app: Application) : AndroidViewModel(app) {
             _lists.update { it + (k to merged) }
             persist(a.id, folder)
             if (folder.equals("INBOX", true)) page.items.maxOfOrNull { it.uid }?.let { settingsStore.setLastUid(a.id, it) }
-            _offline.update { it - a.id }
+            reachable(a.id)
             _errors.update { it - a.id }
         } catch (e: GoogleConsentRequired) {
             _errors.update { it + (a.id to "Google needs you to sign in again") }
             _authIntents.tryEmit(e.pendingIntent)
         } catch (e: Exception) {
-            if (e.isOffline()) _offline.update { it + a.id }
-            else _errors.update { it + (a.id to (e.message ?: e.javaClass.simpleName)) }
+            if (!e.isOffline()) {
+                _errors.update { it + (a.id to (e.message ?: e.javaClass.simpleName)) }
+            } else if (deviceOnline.value && attempt < 2) {
+                // Phone has internet: a dropped/stale connection, not real offline. Retry quietly.
+                delay(2_000L * (attempt + 1))
+                refreshList(a, folder, attempt + 1)
+            } else {
+                _offline.update { it + a.id }
+            }
         }
+    }
+
+    /** Any successful server call proves the account is reachable. */
+    private fun reachable(accountId: String) = _offline.update { it - accountId }
+
+    override fun onCleared() {
+        runCatching { connectivity?.unregisterNetworkCallback(networkCallback) }
+        super.onCleared()
     }
 
     private fun persist(accountId: String, folder: String) {
@@ -326,7 +380,7 @@ class MailViewModel(app: Application) : AndroidViewModel(app) {
                     persist(a.id, f)
                 } catch (e: Exception) {
                     _lists.update { m -> m + (k to (m[k] ?: st).copy(loadingMore = false)) }
-                    if (e.isOffline()) _offline.update { it + a.id } else _messages.tryEmit("Couldn't load older mail: ${e.message}")
+                    if (!e.isOffline()) _messages.tryEmit("Couldn't load older mail: ${e.message}")
                 }
             }
         }
@@ -373,6 +427,7 @@ class MailViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 val b = if (prefetch) prefetchSlots.withPermit { client.loadBody(a, s.folder, s.uid) }
                 else client.loadBody(a, s.folder, s.uid)
+                reachable(a.id)
                 _bodies.update { it + (s.key to b) }
                 withContext(Dispatchers.IO) { cache.saveBody(s.key, b) }
             } catch (e: Exception) {
@@ -394,6 +449,7 @@ class MailViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             try {
                 val list = client.listFolders(a)
+                reachable(accountId)
                 _folders.update { it + (accountId to list) }
                 withContext(Dispatchers.IO) { cache.saveFolders(accountId, list) }
             } catch (e: Exception) {
@@ -447,10 +503,11 @@ class MailViewModel(app: Application) : AndroidViewModel(app) {
             try {
                 client.apply(a, op)
                 cache.removeOp(op.id)
+                reachable(a.id)
             } catch (e: GoogleConsentRequired) {
                 break
             } catch (e: Exception) {
-                if (e.isOffline()) { _offline.update { it + a.id }; break }
+                if (e.isOffline()) break // retried on the next refresh / when the network returns
                 cache.removeOp(op.id) // e.g. message already gone: drop it
                 _messages.tryEmit("Couldn't sync a change: ${e.message}")
             }

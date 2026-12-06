@@ -245,13 +245,18 @@ private fun SelectionBar(vm: MailViewModel, count: Int) {
 private fun StatusNotes(vm: MailViewModel) {
     val n = LocalNeutrals.current
     val offline by vm.offline.collectAsStateWithLifecycle()
+    val deviceOnline by vm.deviceOnline.collectAsStateWithLifecycle()
     val errors by vm.errors.collectAsStateWithLifecycle()
     val search by vm.search.collectAsStateWithLifecycle()
     if (offline.isNotEmpty()) {
         Row(Modifier.padding(horizontal = 20.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.Outlined.CloudOff, null, tint = n.tertiary, modifier = Modifier.size(14.dp))
-            Text("  Offline · showing saved mail. Changes sync when you're back online.",
-                style = MaterialTheme.typography.labelMedium, color = n.tertiary)
+            Text(
+                if (!deviceOnline) "  Offline · showing saved mail. Changes sync when you're back online."
+                else "  Can't reach the mail server · showing saved mail.",
+                style = MaterialTheme.typography.labelMedium, color = n.tertiary, modifier = Modifier.weight(1f),
+            )
+            if (deviceOnline) TextButton(onClick = { vm.refresh() }) { Text("Retry") }
         }
     }
     if (search?.local == true) {

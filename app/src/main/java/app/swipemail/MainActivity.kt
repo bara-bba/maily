@@ -34,6 +34,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavHostController
@@ -127,6 +129,9 @@ private fun App(openKey: String?, onOpenKeyHandled: () -> Unit, vm: MailViewMode
         onOpenKeyHandled()
         if (s != null) openMessage(s)
     }
+
+    // Back from background: Gmail may have dropped the connection and new mail may be waiting.
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.onResume() }
 
     LaunchedEffect(Unit) {
         vm.messages.collect { snackbar.showSnackbar(it, duration = SnackbarDuration.Short) }
