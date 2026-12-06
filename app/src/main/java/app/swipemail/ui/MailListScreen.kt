@@ -423,14 +423,18 @@ private fun ConversationRow(
                         fontWeight = if (unread) FontWeight.SemiBold else FontWeight.Normal,
                         color = if (unread) n.text else n.secondary,
                         maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false),
+                        // Takes all free space, so the date always sits at the right edge.
+                        modifier = Modifier.weight(1f),
                     )
                     if (c.size > 1) {
                         Text(" ${c.size}", style = MaterialTheme.typography.labelMedium, color = n.tertiary)
                     }
-                    Spacer(Modifier.weight(1f))
-                    if (c.hasAttachments) Icon(Icons.Outlined.AttachFile, "Has attachments", tint = n.tertiary, modifier = Modifier.size(14.dp))
-                    Text(" " + shortDate(c.latest.date), style = MaterialTheme.typography.labelMedium, color = n.tertiary)
+                    if (c.hasAttachments) {
+                        Icon(Icons.Outlined.AttachFile, "Has attachments", tint = n.tertiary,
+                            modifier = Modifier.padding(start = 6.dp).size(14.dp))
+                    }
+                    Text(shortDate(c.latest.date), style = MaterialTheme.typography.labelMedium, color = n.tertiary,
+                        maxLines = 1, modifier = Modifier.padding(start = 8.dp))
                 }
                 Text(
                     c.latest.subject,
