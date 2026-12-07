@@ -35,11 +35,14 @@ class MailCheckWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(
         try {
             // 1. Sync changes made while offline.
             for (op in cache.ops()) {
+                if (op.notBefore > System.currentTimeMillis()) continue // still in its Undo window
                 val a = store.get(op.accountId) ?: run { cache.removeOp(op.id); null } ?: continue
                 try {
                     client.apply(a, op); cache.removeOp(op.id)
                 } catch (e: Exception) {
-                    if (e.isOffline()) break else cache.removeOp(op.id)
+                    if (e.isOffline()) break
+                    if (op.attempts + 1 >= 3) cache.removeOp(op.id)
+                    else cache.updateOp(op.copy(attempts = op.attempts + 1, lastError = e.message))
                 }
             }
             // 2. New mail.

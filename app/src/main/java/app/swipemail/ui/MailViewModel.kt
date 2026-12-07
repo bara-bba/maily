@@ -100,7 +100,7 @@ data class Draft(
     val title: String = "New message",
 )
 
-data class UndoableAction(val items: List<MailSummary>, val label: String)
+data class UndoableAction(val items: List<MailSummary>, val label: String, val opIds: List<Long> = emptyList())
 
 class MailViewModel(app: Application) : AndroidViewModel(app) {
 
@@ -164,6 +164,13 @@ class MailViewModel(app: Application) : AndroidViewModel(app) {
     val sending: StateFlow<Boolean> = _sending.asStateFlow()
 
     private val opsMutex = Mutex()
+
+    private val _pendingCount = MutableStateFlow(cache.ops().size)
+    /** Changes saved on the phone but not yet on the server. */
+    val pendingCount: StateFlow<Int> = _pendingCount.asStateFlow()
+
+    private val _syncError = MutableStateFlow<String?>(null)
+    val syncError: StateFlow<String?> = _syncError.asStateFlow()
 
     // --- Derived views -----------------------------------------------------
 
@@ -493,29 +500,60 @@ class MailViewModel(app: Application) : AndroidViewModel(app) {
         items.map { it.accountId to it.folder }.distinct().forEach { (a, f) -> persist(a, f) }
     }
 
-    private fun enqueue(items: List<MailSummary>, type: OpType, target: String? = null) {
-        items.groupBy { it.accountId to it.folder }.forEach { (af, msgs) ->
-            cache.addOp(PendingOp(System.nanoTime(), af.first, af.second, msgs.map { it.uid }, type, target))
+    /** Persist server changes right away (survives the app being closed). Returns the op ids. */
+    private fun enqueue(items: List<MailSummary>, type: OpType, target: String? = null, delayMs: Long = 0): List<Long> {
+        val notBefore = if (delayMs > 0) System.currentTimeMillis() + delayMs else 0
+        val ids = items.groupBy { it.accountId to it.folder }.map { (af, msgs) ->
+            val op = PendingOp(System.nanoTime(), af.first, af.second, msgs.map { it.uid }, type, target, notBefore)
+            cache.addOp(op)
+            op.id
         }
-        viewModelScope.launch { flushOps() }
+        _pendingCount.value = cache.ops().size
+        viewModelScope.launch {
+            if (delayMs > 0) delay(delayMs + 300)
+            flushOps()
+        }
+        return ids
     }
 
-    /** Push queued changes to the servers. Stops at the first network failure; retried on next refresh. */
+    /**
+     * Push queued changes to the servers, oldest first. Network trouble: stop and retry later.
+     * Server refusal: retry up to 3 times, then drop with a visible error.
+     */
     suspend fun flushOps() = opsMutex.withLock {
+        val now = System.currentTimeMillis()
         for (op in cache.ops()) {
+            if (op.notBefore > now) continue // still inside its Undo window
             val a = store.get(op.accountId)
             if (a == null) { cache.removeOp(op.id); continue }
             try {
                 client.apply(a, op)
                 cache.removeOp(op.id)
                 reachable(a.id)
+                _syncError.value = null
             } catch (e: GoogleConsentRequired) {
                 break
             } catch (e: Exception) {
                 if (e.isOffline()) break // retried on the next refresh / when the network returns
-                cache.removeOp(op.id) // e.g. message already gone: drop it
-                _messages.tryEmit("Couldn't sync a change: ${e.message}")
+                val msg = MailClient.describe(e)
+                if (op.attempts + 1 >= 3) {
+                    cache.removeOp(op.id)
+                    _syncError.value = "Gave up on ${op.type.name.lowercase()} in ${op.folder}: $msg"
+                    _messages.tryEmit("Couldn't sync a change: ${e.message}")
+                } else {
+                    cache.updateOp(op.copy(attempts = op.attempts + 1, lastError = msg))
+                    _syncError.value = msg
+                }
             }
+        }
+        _pendingCount.value = cache.ops().size
+    }
+
+    fun syncNow() {
+        viewModelScope.launch {
+            // Retry everything now, including changes still waiting for their next attempt.
+            flushOps()
+            refresh()
         }
     }
 
@@ -536,14 +574,13 @@ class MailViewModel(app: Application) : AndroidViewModel(app) {
     fun delete(items: List<MailSummary>) {
         if (items.isEmpty()) return
         val label = if (items.size == 1) "Deleted" else "Deleted ${items.size}"
-        deferred(items, label) { enqueue(items, OpType.DELETE) }
+        commitNow(items, label, OpType.DELETE, null)
     }
 
     fun moveTo(items: List<MailSummary>, folder: MailFolder) {
         val target = items.filter { it.folder != folder.fullName }
         if (target.isEmpty()) return
-        val label = "Moved to ${folder.displayName}"
-        deferred(target, label) { enqueue(target, OpType.MOVE, folder.fullName) }
+        commitNow(target, "Moved to ${folder.displayName}", OpType.MOVE, folder.fullName)
     }
 
     fun archive(items: List<MailSummary>) {
@@ -552,37 +589,43 @@ class MailViewModel(app: Application) : AndroidViewModel(app) {
         if (missing.isNotEmpty()) { _messages.tryEmit("No Archive folder on this account"); return }
         byAccount.forEach { (accountId, msgs) ->
             val target = folderWithRole(accountId, FolderRole.ARCHIVE) ?: folderWithRole(accountId, FolderRole.ALL)!!
-            deferred(msgs, "Archived") { enqueue(msgs, OpType.MOVE, target.fullName) }
+            commitNow(msgs, "Archived", OpType.MOVE, target.fullName)
         }
     }
 
-    /** Hide now; commit (local removal + queued server op) after the undo window. */
-    private fun deferred(items: List<MailSummary>, label: String, commit: () -> Unit) {
-        val id = UUID.randomUUID().toString()
+    /**
+     * Remove from the list and save the server change on the phone immediately, sent after
+     * the Undo window. Closing the app can't lose it; Undo deletes the queued change.
+     */
+    private fun commitNow(items: List<MailSummary>, label: String, type: OpType, target: String?) {
         val keys = items.map { it.key }.toSet()
-        _hidden.update { it + keys }
         _selection.update { it - keys }
-        _lastAction.value = UndoableAction(items, label)
-        pendingJobs[id] = viewModelScope.launch {
-            delay(UNDO_MS) // cancelled by undo()
-            remove(items)
-            commit()
-            _hidden.update { it - keys }
-            pendingJobs.remove(id)
-            if (_lastAction.value?.items == items) _lastAction.value = null
-        }
-        lastJobId = id
+        remove(items)
+        val ids = enqueue(items, type, target, delayMs = UNDO_MS)
+        _lastAction.value = UndoableAction(items, label, ids)
     }
-
-    private var lastJobId: String? = null
 
     fun undo() {
         val action = _lastAction.value ?: return
-        lastJobId?.let { pendingJobs.remove(it)?.cancel() }
-        val keys = action.items.map { it.key }.toSet()
-        _hidden.update { it - keys }
-        _skipped.update { it - keys }
         _lastAction.value = null
+        // Only undo if the change hasn't been sent yet.
+        val queued = cache.ops().map { it.id }.toSet()
+        if (action.opIds.none { it in queued }) { _messages.tryEmit("Already synced, can't undo"); return }
+        cache.removeOps(action.opIds)
+        _pendingCount.value = cache.ops().size
+        restore(action.items)
+        _skipped.update { it - action.items.map { m -> m.key }.toSet() }
+    }
+
+    private fun restore(items: List<MailSummary>) {
+        items.groupBy { lk(it.accountId, it.folder) }.forEach { (k, msgs) ->
+            _lists.update { map ->
+                val st = map[k] ?: return@update map
+                val merged = (st.items + msgs).distinctBy { it.key }.sortedByDescending { it.date }
+                map + (k to st.copy(items = merged))
+            }
+        }
+        items.map { it.accountId to it.folder }.distinct().forEach { (a, f) -> persist(a, f) }
     }
 
     fun dismissUndo() {

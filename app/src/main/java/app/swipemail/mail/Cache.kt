@@ -19,10 +19,15 @@ data class PendingOp(
     val uids: List<Long>,
     val type: OpType,
     val target: String? = null,
+    /** Not sent before this time (the Undo window). */
+    val notBefore: Long = 0,
+    val attempts: Int = 0,
+    val lastError: String? = null,
 ) {
     fun toJson(): JSONObject = JSONObject()
         .put("id", id).put("a", accountId).put("f", folder)
         .put("u", JSONArray(uids)).put("t", type.name).put("to", target ?: JSONObject.NULL)
+        .put("nb", notBefore).put("n", attempts).put("err", lastError ?: JSONObject.NULL)
 
     companion object {
         fun fromJson(o: JSONObject) = PendingOp(
@@ -32,6 +37,9 @@ data class PendingOp(
             uids = o.getJSONArray("u").let { a -> (0 until a.length()).map { a.getLong(it) } },
             type = OpType.valueOf(o.getString("t")),
             target = if (o.isNull("to")) null else o.getString("to"),
+            notBefore = o.optLong("nb", 0),
+            attempts = o.optInt("n", 0),
+            lastError = if (o.isNull("err")) null else o.optString("err"),
         )
     }
 }
@@ -120,6 +128,10 @@ class MailCache(context: Context) {
     fun addOp(op: PendingOp) = synchronized(lock) { writeOps(ops() + op) }
 
     fun removeOp(id: Long) = synchronized(lock) { writeOps(ops().filterNot { it.id == id }) }
+
+    fun removeOps(ids: Collection<Long>) = synchronized(lock) { writeOps(ops().filterNot { it.id in ids }) }
+
+    fun updateOp(op: PendingOp) = synchronized(lock) { writeOps(ops().map { if (it.id == op.id) op else it }) }
 
     fun removeOps(accountId: String) = synchronized(lock) { writeOps(ops().filterNot { it.accountId == accountId }) }
 

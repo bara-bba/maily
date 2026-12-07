@@ -88,6 +88,8 @@ fun SettingsScreen(vm: MailViewModel, onBack: () -> Unit) {
                 s.conversations,
             ) { on -> vm.updateSettings { it.copy(conversations = on) } }
             HorizontalDivider(color = n.divider)
+            SyncStatus(vm)
+            HorizontalDivider(color = n.divider)
             ConnectionTest(vm)
             HorizontalDivider(color = n.divider)
             val version = runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName }.getOrNull()
@@ -143,5 +145,27 @@ private fun ConnectionTest(vm: MailViewModel) {
             },
             confirmButton = { TextButton(onClick = { report = null }) { Text("OK") } },
         )
+    }
+}
+
+@Composable
+private fun SyncStatus(vm: MailViewModel) {
+    val n = LocalNeutrals.current
+    val pending by vm.pendingCount.collectAsStateWithLifecycle()
+    val error by vm.syncError.collectAsStateWithLifecycle()
+    Column(Modifier.padding(horizontal = 20.dp, vertical = 14.dp)) {
+        Text("Sync", style = MaterialTheme.typography.titleMedium)
+        Text(
+            if (pending == 0) "All changes are on the server."
+            else "$pending change${if (pending == 1) "" else "s"} (delete, move, read, star) saved on the phone, waiting to sync.",
+            style = MaterialTheme.typography.bodyMedium, color = n.secondary,
+        )
+        error?.let {
+            androidx.compose.foundation.text.selection.SelectionContainer {
+                Text("Last error: $it", style = MaterialTheme.typography.labelMedium, color = DangerRed,
+                    modifier = Modifier.padding(top = 4.dp))
+            }
+        }
+        TextButton(onClick = { vm.syncNow() }) { Text("Sync now") }
     }
 }
