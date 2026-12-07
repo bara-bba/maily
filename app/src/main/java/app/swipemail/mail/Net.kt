@@ -63,13 +63,29 @@ object DohResolver {
 }
 
 object FastConnect {
+    /** Per-round wait: a dead address shouldn't cost the full 20 s socket timeout. */
+    private const val ROUND_MS = 6_000
+
+    /**
+     * Race the phone's DNS answers; if none answers within a few seconds, get more addresses
+     * from DNS-over-HTTPS (other resolvers hand out different server IPs) and race those.
+     */
     fun pick(host: String, port: Int, timeoutMs: Int): InetAddress {
-        val addrs = DohResolver.lookup(host)
-        if (addrs.size == 1) return addrs[0]
+        val first = DohResolver.lookup(host)
+        val wait = minOf(timeoutMs, ROUND_MS)
+        val firstError = runCatching { return race(host, first, port, wait) }.exceptionOrNull()
+        val more = DohResolver.resolve(host).filterNot { a -> first.any { it.hostAddress == a.hostAddress } }
+        if (more.isNotEmpty()) {
+            runCatching { return race(host, more, port, wait) }
+        }
+        throw (firstError as? IOException) ?: SocketTimeoutException("No address of $host answered on port $port")
+    }
+
+    private fun race(host: String, addrs: List<InetAddress>, port: Int, timeoutMs: Int): InetAddress {
+        if (addrs.isEmpty()) throw java.net.UnknownHostException(host)
         val results = LinkedBlockingQueue<Result<InetAddress>>()
         addrs.forEachIndexed { i, addr ->
             Thread {
-                // Give IPv4 a tiny head start only when it isn't first; keeps order fair otherwise.
                 if (i > 0) runCatching { Thread.sleep(150L * minOf(i, 3)) }
                 val r = runCatching {
                     Socket().use { it.connect(InetSocketAddress(addr, port), timeoutMs) }

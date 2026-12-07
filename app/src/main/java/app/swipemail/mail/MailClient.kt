@@ -55,6 +55,11 @@ fun Throwable.isOffline(): Boolean {
             t is javax.mail.StoreClosedException || t is javax.mail.FolderClosedException
         ) return true
         if (t is IOException && t !is javax.mail.internet.ParseException) return true
+        // Server/connection drops that arrive as plain text (e.g. "* BYE … SocketException: …connection abort").
+        val m = t.message.orEmpty()
+        if (listOf("SocketException", "connection abort", "Connection reset", "Broken pipe", "timed out",
+                "SocketTimeout", "Connection closed", "* BYE").any { m.contains(it, ignoreCase = true) }
+        ) return true
         t = t.cause
     }
     return false
