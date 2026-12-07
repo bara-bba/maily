@@ -104,6 +104,8 @@ class MailClient(private val context: Context, private val accounts: AccountStor
         // Race IPv6/IPv4 addresses instead of trying only the first (broken IPv6 on mobile data).
         p["mail.$proto.socketFactory"] = racing
         p["mail.$proto.socketFactory.fallback"] = "false"
+        // Pooled connections idle for 30 s are re-checked before reuse.
+        p["mail.$proto.connectionpooltimeout"] = "30000"
         // Each open folder gets its own connection, so several requests can run at once.
         p["mail.$proto.connectionpoolsize"] = "$PARALLEL"
         if (proto == "imap") {
@@ -180,6 +182,21 @@ class MailClient(private val context: Context, private val accounts: AccountStor
     fun disconnect(accountId: String) {
         stores.remove(accountId)?.let { runCatching { it.close() } }
         folderCache.remove(accountId)
+    }
+
+    /**
+     * Throw away every open connection (they die silently when the phone changes network or
+     * sleeps). The next request reconnects on the current network. Folder lists are kept.
+     */
+    fun dropConnections() {
+        val old = stores.values.toList()
+        stores.clear()
+        Thread { old.forEach { runCatching { it.close() } } }.apply { isDaemon = true; start() }
+    }
+
+    /** Drop one account's connections (keeps its folder list). */
+    fun dropConnection(accountId: String) {
+        stores.remove(accountId)?.let { s -> Thread { runCatching { s.close() } }.apply { isDaemon = true; start() } }
     }
 
     // --- Folders -----------------------------------------------------------

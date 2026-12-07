@@ -132,6 +132,7 @@ private fun App(openKey: String?, onOpenKeyHandled: () -> Unit, vm: MailViewMode
 
     // Back from background: Gmail may have dropped the connection and new mail may be waiting.
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.onResume() }
+    LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { vm.onPause() }
 
     LaunchedEffect(Unit) {
         vm.messages.collect { snackbar.showSnackbar(it, duration = SnackbarDuration.Short) }

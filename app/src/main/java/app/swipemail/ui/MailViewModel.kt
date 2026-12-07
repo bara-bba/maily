@@ -224,6 +224,7 @@ class MailViewModel(app: Application) : AndroidViewModel(app) {
 
     private val networkCallback = object : ConnectivityManager.NetworkCallback() {
         override fun onAvailable(network: Network) {
+            client.dropConnections() // sockets from the previous network are dead
             viewModelScope.launch {
                 val wasOffline = !_deviceOnline.value || _offline.value.isNotEmpty()
                 _deviceOnline.value = true
@@ -232,6 +233,7 @@ class MailViewModel(app: Application) : AndroidViewModel(app) {
         }
 
         override fun onLost(network: Network) {
+            client.dropConnections()
             viewModelScope.launch { _deviceOnline.value = hasInternet() }
         }
     }
@@ -287,8 +289,16 @@ class MailViewModel(app: Application) : AndroidViewModel(app) {
 
     private var lastRefresh = 0L
 
+    private var pausedAt = 0L
+
+    fun onPause() {
+        pausedAt = System.currentTimeMillis()
+    }
+
     /** App came back to the foreground: refresh if the list is more than 30 s old. */
     fun onResume() {
+        // After a minute in the background Android has usually cut our sockets: start fresh.
+        if (pausedAt > 0 && System.currentTimeMillis() - pausedAt > 60_000) client.dropConnections()
         if (System.currentTimeMillis() - lastRefresh > 30_000) refresh()
     }
 
@@ -351,6 +361,7 @@ class MailViewModel(app: Application) : AndroidViewModel(app) {
             } else if (deviceOnline.value && attempt < 2) {
                 // Phone has internet: a dropped/stale connection, not real offline. Retry quietly.
                 delay(2_000L * (attempt + 1))
+                client.dropConnection(a.id) // retry on fresh connections, not the dead pooled ones
                 refreshList(a, folder, attempt + 1)
             } else {
                 _offline.update { it + a.id }
