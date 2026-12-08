@@ -7,7 +7,11 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -100,23 +104,25 @@ fun ThreadScreen(
     }
 
     Column(Modifier.fillMaxSize()) {
+        // Top: only navigation + star. Actions live in the bottom bar, within thumb reach.
         Row(Modifier.fillMaxWidth().padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Back") }
             Spacer(Modifier.weight(1f))
-            IconButton(onClick = { vm.setFlagged(if (flagged) here.filter { it.flagged } else listOf(here.last()), !flagged) }) {
+            val starScale = remember { androidx.compose.animation.core.Animatable(1f) }
+            val scope = androidx.compose.runtime.rememberCoroutineScope()
+            IconButton(
+                onClick = {
+                    vm.setFlagged(if (flagged) here.filter { it.flagged } else listOf(here.last()), !flagged)
+                    scope.launch {
+                        starScale.animateTo(1.4f, androidx.compose.animation.core.tween(110))
+                        starScale.animateTo(1f, androidx.compose.animation.core.spring(dampingRatio = androidx.compose.animation.core.Spring.DampingRatioMediumBouncy))
+                    }
+                },
+                modifier = Modifier.graphicsLayer { scaleX = starScale.value; scaleY = starScale.value },
+            ) {
                 Icon(if (flagged) Icons.Outlined.Star else Icons.Outlined.StarOutline, if (flagged) "Unstar" else "Star",
                     tint = if (flagged) StarYellow else n.secondary)
             }
-            IconButton(onClick = { vm.setSeen(listOf(here.last()), false); onBack() }) {
-                Icon(Icons.Outlined.MarkEmailUnread, "Mark unread", tint = n.secondary)
-            }
-            if (canArchive && !inArchive) {
-                IconButton(onClick = { vm.archive(here); onBack() }) { Icon(Icons.Outlined.Archive, "Archive", tint = n.secondary) }
-            }
-            IconButton(onClick = { moving = true }) {
-                Icon(Icons.AutoMirrored.Outlined.DriveFileMove, "Move to folder", tint = n.secondary)
-            }
-            IconButton(onClick = { vm.delete(here); onBack() }) { Icon(Icons.Outlined.Delete, "Delete", tint = DangerRed) }
         }
 
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
@@ -141,7 +147,18 @@ fun ThreadScreen(
                     onForward = { vm.forwardDraft(m); onCompose() },
                 )
             } }
-            Spacer(Modifier.height(80.dp))
+            Spacer(Modifier.height(24.dp))
+        }
+        HorizontalDivider(color = n.divider)
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp),
+            horizontalArrangement = Arrangement.SpaceEvenly,
+        ) {
+            if (canArchive && !inArchive) BarAction(Icons.Outlined.Archive, "Archive") { vm.archive(here); onBack() }
+            BarAction(Icons.AutoMirrored.Outlined.DriveFileMove, "Move") { moving = true }
+            BarAction(Icons.Outlined.MarkEmailUnread, "Unread") { vm.setSeen(listOf(here.last()), false); onBack() }
+            BarAction(Icons.Outlined.Delete, "Delete", tint = DangerRed) { vm.delete(here); onBack() }
+            BarAction(Icons.AutoMirrored.Outlined.Reply, "Reply") { vm.replyDraft(latest, all = false); onCompose() }
         }
     }
     if (moving) FolderSheet(vm, here, onDismiss = { moving = false }, onMoved = onBack)
@@ -161,7 +178,7 @@ private fun MessageItem(
 ) {
     val n = LocalNeutrals.current
     var showDetails by remember { mutableStateOf(false) }
-    Column(Modifier.fillMaxWidth()) {
+    Column(Modifier.fillMaxWidth().animateContentSize(androidx.compose.animation.core.tween(220))) {
         Column(
             Modifier.fillMaxWidth().clickable(onClick = onToggle).padding(horizontal = 20.dp, vertical = 12.dp),
         ) {
@@ -206,6 +223,24 @@ private fun MessageItem(
                 ActionButton(Icons.AutoMirrored.Outlined.Forward, "Forward", onForward)
             }
         }
+    }
+}
+
+/** Icon + label, as used in the bottom action bar. */
+@Composable
+private fun BarAction(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    tint: androidx.compose.ui.graphics.Color = LocalNeutrals.current.text,
+    onClick: () -> Unit,
+) {
+    val n = LocalNeutrals.current
+    Column(
+        Modifier.clip(RoundedCornerShape(12.dp)).clickable(onClick = onClick).padding(horizontal = 12.dp, vertical = 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Icon(icon, label, tint = tint, modifier = Modifier.size(22.dp))
+        Text(label, style = MaterialTheme.typography.labelMedium, color = n.secondary)
     }
 }
 

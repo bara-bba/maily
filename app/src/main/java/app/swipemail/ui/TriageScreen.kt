@@ -29,9 +29,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.ArrowForward
+import androidx.compose.material.icons.outlined.ArrowUpward
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.automirrored.outlined.DriveFileMove
-import androidx.compose.material.icons.outlined.OpenInFull
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -78,6 +79,8 @@ fun TriageScreen(vm: MailViewModel, onBack: () -> Unit, onOpen: (MailSummary) ->
     val byId = accounts.associateBy { it.id }
 
     val top = deck.getOrNull(0)
+    // Button presses play the same fly-out animation as a swipe.
+    var fling by remember(top?.key) { mutableStateOf<Fling?>(null) }
     var moveTarget by remember { mutableStateOf<MailSummary?>(null) }
     moveTarget?.let { FolderSheet(vm, listOf(it), onDismiss = { moveTarget = null }) }
     val next = deck.getOrNull(1)
@@ -121,6 +124,8 @@ fun TriageScreen(vm: MailViewModel, onBack: () -> Unit, onOpen: (MailSummary) ->
                         onDelete = { vm.delete(listOf(top)) },
                         onSkip = { vm.skip(top) },
                         onMove = { moveTarget = top },
+                        fling = fling,
+                        onFlingConsumed = { fling = null },
                     ) { fx, fy ->
                         Box(Modifier.fillMaxSize()) {
                             MailCard(
@@ -139,21 +144,22 @@ fun TriageScreen(vm: MailViewModel, onBack: () -> Unit, onOpen: (MailSummary) ->
             }
         }
 
-        // Button row mirrors the gestures.
+        // Buttons sit where the gestures go: ← delete, ↑ move, skip →. Tap the card to open it.
         if (top != null) {
             Row(
-                Modifier.fillMaxWidth().padding(bottom = 24.dp, top = 8.dp),
-                horizontalArrangement = Arrangement.SpaceEvenly,
-                verticalAlignment = Alignment.CenterVertically,
+                Modifier.fillMaxWidth().padding(start = 24.dp, end = 24.dp, bottom = 20.dp, top = 6.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.Bottom,
             ) {
-                RoundAction(Icons.Outlined.Delete, "Delete", DangerRed) { vm.delete(listOf(top)) }
-                RoundAction(Icons.Outlined.OpenInFull, "Open", n.secondary) { onOpen(top) }
-                RoundAction(Icons.AutoMirrored.Outlined.DriveFileMove, "Move", n.text) { moveTarget = top }
-                RoundAction(Icons.AutoMirrored.Outlined.ArrowForward, "Skip", SkipBlue) { vm.skip(top) }
+                RoundAction(Icons.Outlined.Delete, "Delete", DangerRed, size = 64.dp) { fling = Fling.LEFT }
+                RoundAction(Icons.Outlined.ArrowUpward, "Move", n.text, size = 52.dp) { fling = Fling.UP }
+                RoundAction(Icons.AutoMirrored.Outlined.ArrowForward, "Skip", SkipBlue, size = 64.dp) { fling = Fling.RIGHT }
             }
         }
     }
 }
+
+private enum class Fling { LEFT, RIGHT, UP }
 
 /**
  * Card gestures: right = skip, left = delete, up = move to folder.
@@ -165,11 +171,28 @@ private fun SwipeableCard(
     onDelete: () -> Unit,
     onSkip: () -> Unit,
     onMove: () -> Unit,
+    fling: Fling? = null,
+    onFlingConsumed: () -> Unit = {},
     content: @Composable (fx: Float, fy: Float) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
     val x = remember { Animatable(0f) }
     val y = remember { Animatable(0f) }
+    // New top card grows from the "next card" position into place.
+    val enter = remember { Animatable(0f) }
+    LaunchedEffect(Unit) { enter.animateTo(1f, spring(dampingRatio = 0.75f, stiffness = 500f)) }
+    LaunchedEffect(fling) {
+        when (fling) {
+            Fling.LEFT -> { x.animateTo(-widthPx * 1.5f, tween(220)); onFlingConsumed(); onDelete() }
+            Fling.RIGHT -> { x.animateTo(widthPx * 1.5f, tween(220)); onFlingConsumed(); onSkip() }
+            Fling.UP -> {
+                y.animateTo(-widthPx * 0.25f, tween(140))
+                onFlingConsumed(); onMove()
+                y.animateTo(0f, spring())
+            }
+            null -> Unit
+        }
+    }
     val threshold = widthPx * 0.3f
     val upThreshold = widthPx * 0.28f
 
@@ -182,7 +205,12 @@ private fun SwipeableCard(
         Modifier
             .fillMaxSize()
             .offset { IntOffset(x.value.roundToInt(), y.value.roundToInt()) }
-            .graphicsLayer { rotationZ = (x.value / widthPx) * 12f }
+            .graphicsLayer {
+                rotationZ = (x.value / widthPx) * 12f
+                val sc = 0.95f + 0.05f * enter.value
+                scaleX = sc; scaleY = sc
+                translationY = 24f * (1f - enter.value)
+            }
             .pointerInput(Unit) {
                 detectDragGestures(
                     onDragEnd = {
@@ -339,11 +367,21 @@ private fun androidx.compose.foundation.layout.BoxScope.SwipeLabel(
 }
 
 @Composable
-private fun RoundAction(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, tint: Color, onClick: () -> Unit) {
+private fun RoundAction(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    tint: Color,
+    size: androidx.compose.ui.unit.Dp = 56.dp,
+    onClick: () -> Unit,
+) {
+    val interaction = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val scale by androidx.compose.animation.core.animateFloatAsState(if (pressed) 0.88f else 1f, spring(), label = "press")
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         FilledTonalIconButton(
             onClick = onClick,
-            modifier = Modifier.size(56.dp),
+            interactionSource = interaction,
+            modifier = Modifier.size(size).graphicsLayer { scaleX = scale; scaleY = scale },
             shape = CircleShape,
             colors = IconButtonDefaults.filledTonalIconButtonColors(
                 containerColor = tint.copy(alpha = 0.12f), contentColor = tint,

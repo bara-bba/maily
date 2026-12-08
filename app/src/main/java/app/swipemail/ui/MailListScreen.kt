@@ -1,6 +1,26 @@
 package app.swipemail.ui
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
@@ -54,7 +74,6 @@ import androidx.compose.material.icons.outlined.Style
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -63,7 +82,6 @@ import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.NavigationDrawerItem
 import androidx.compose.material3.NavigationDrawerItemDefaults
-import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.SwipeToDismissBox
 import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
@@ -126,40 +144,96 @@ fun MailListScreen(
             }
         },
     ) {
-        Box(Modifier.fillMaxSize()) {
-            Column(Modifier.fillMaxSize()) {
-                when {
-                    selection.isNotEmpty() -> SelectionBar(vm, selection.size)
-                    search != null -> SearchBar(vm, search!!.query)
-                    else -> NormalHeader(vm, onMenu = { scope.launch { drawer.open() } })
-                }
-                StatusNotes(vm)
-                MailList(vm, onOpen, onAccounts)
-            }
-            val accounts by vm.accounts.collectAsStateWithLifecycle()
-            if (accounts.isNotEmpty() && selection.isEmpty()) {
-                val n = LocalNeutrals.current
-                Column(
-                    Modifier.align(Alignment.BottomEnd).padding(20.dp),
-                    horizontalAlignment = Alignment.End,
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    SmallFloatingActionButton(
-                        onClick = onTriage,
-                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        contentColor = n.text,
-                    ) { Icon(Icons.Outlined.Style, "Triage") }
-                    ExtendedFloatingActionButton(
-                        onClick = onCompose,
-                        icon = { Icon(Icons.Outlined.Edit, null) },
-                        text = { Text("Write") },
-                        containerColor = MaterialTheme.colorScheme.primary,
-                        contentColor = MaterialTheme.colorScheme.onPrimary,
-                        shape = RoundedCornerShape(14.dp),
-                    )
+        val listState = rememberLazyListState()
+        // Bottom bar slides away while scrolling down, back when scrolling up.
+        var barVisible by remember { mutableStateOf(true) }
+        val hideOnScroll = remember {
+            object : NestedScrollConnection {
+                override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                    if (available.y < -6f) barVisible = false
+                    if (available.y > 6f) barVisible = true
+                    return Offset.Zero
                 }
             }
         }
+        val accounts by vm.accounts.collectAsStateWithLifecycle()
+        Column(Modifier.fillMaxSize()) {
+            when {
+                selection.isNotEmpty() -> SelectionBar(vm, selection.size)
+                search != null -> SearchBar(vm, search!!.query)
+                else -> NormalHeader(vm, onMenu = { scope.launch { drawer.open() } })
+            }
+            StatusNotes(vm)
+            Box(Modifier.weight(1f).nestedScroll(hideOnScroll)) {
+                MailList(vm, listState, onOpen, onAccounts)
+            }
+            AnimatedVisibility(
+                visible = accounts.isNotEmpty() && selection.isEmpty() && search == null && barVisible,
+                enter = slideInVertically { it } + fadeIn(),
+                exit = slideOutVertically { it } + fadeOut(),
+            ) {
+                BottomBar(onTriage = onTriage, onCompose = onCompose)
+            }
+        }
+    }
+}
+
+/** Thumb-reach actions under the list (never covers rows or stars). */
+@Composable
+private fun BottomBar(onTriage: () -> Unit, onCompose: () -> Unit) {
+    val n = LocalNeutrals.current
+    Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background)) {
+        HorizontalDivider(color = n.divider)
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            PressableButton(
+                onClick = onTriage,
+                modifier = Modifier.weight(1f),
+                container = n.hover, content = n.text,
+            ) {
+                Icon(Icons.Outlined.Style, null, modifier = Modifier.size(18.dp))
+                Text("  Triage", style = MaterialTheme.typography.titleMedium)
+            }
+            PressableButton(
+                onClick = onCompose,
+                modifier = Modifier.weight(1f),
+                container = MaterialTheme.colorScheme.primary, content = MaterialTheme.colorScheme.onPrimary,
+            ) {
+                Icon(Icons.Outlined.Edit, null, modifier = Modifier.size(18.dp))
+                Text("  Write", style = MaterialTheme.typography.titleMedium)
+            }
+        }
+    }
+}
+
+/** Pill button that shrinks slightly while pressed. */
+@Composable
+fun PressableButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    container: Color,
+    content: Color,
+    height: androidx.compose.ui.unit.Dp = 48.dp,
+    body: @Composable RowScope.() -> Unit,
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val scale by animateFloatAsState(if (pressed) 0.95f else 1f, spring(stiffness = Spring.StiffnessMediumLow), label = "press")
+    Row(
+        modifier
+            .graphicsLayer { scaleX = scale; scaleY = scale }
+            .height(height)
+            .clip(RoundedCornerShape(height / 2))
+            .background(container)
+            .clickable(interactionSource = interaction, indication = androidx.compose.material3.ripple(), onClick = onClick)
+            .padding(horizontal = 18.dp),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        androidx.compose.runtime.CompositionLocalProvider(androidx.compose.material3.LocalContentColor provides content) { body() }
     }
 }
 
@@ -305,7 +379,7 @@ private fun StatusNotes(vm: MailViewModel) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun androidx.compose.foundation.layout.ColumnScope.MailList(vm: MailViewModel, onOpen: (MailSummary) -> Unit, onAccounts: () -> Unit) {
+private fun MailList(vm: MailViewModel, listState: LazyListState, onOpen: (MailSummary) -> Unit, onAccounts: () -> Unit) {
     val n = LocalNeutrals.current
     val accounts by vm.accounts.collectAsStateWithLifecycle()
     val conversations by vm.conversations.collectAsStateWithLifecycle()
@@ -321,7 +395,7 @@ private fun androidx.compose.foundation.layout.ColumnScope.MailList(vm: MailView
     PullToRefreshBox(
         isRefreshing = refreshing,
         onRefresh = { if (search != null) search?.query?.let { vm.search(it) } else vm.refresh() },
-        modifier = Modifier.weight(1f),
+        modifier = Modifier.fillMaxSize(),
     ) {
         when {
             accounts.isEmpty() ->
@@ -332,8 +406,10 @@ private fun androidx.compose.foundation.layout.ColumnScope.MailList(vm: MailView
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
             conversations.isEmpty() && !refreshing ->
                 EmptyState(if (search != null) "No results" else "Nothing here", if (search != null) "Try other words." else "Pull down to refresh.", null, null)
-            else -> LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 140.dp)) {
+            else -> LazyColumn(Modifier.fillMaxSize(), state = listState, contentPadding = PaddingValues(bottom = 24.dp)) {
                 items(conversations, key = { it.key }) { c ->
+                    // Rows slide/fade when they appear, move or are deleted.
+                    Column(Modifier.animateItem()) {
                     ConversationRow(
                         c = c,
                         account = byId[c.latest.accountId],
@@ -350,6 +426,7 @@ private fun androidx.compose.foundation.layout.ColumnScope.MailList(vm: MailView
                         onToggleRead = { vm.setSeen(c.messages, c.unread) },
                     )
                     HorizontalDivider(color = n.divider, modifier = Modifier.padding(start = 20.dp))
+                    }
                 }
                 if (hasMore && search == null) {
                     item(key = "more") {
@@ -472,7 +549,16 @@ private fun ConversationRow(
                     Text("Newsletter", style = MaterialTheme.typography.labelMedium, color = n.tertiary, modifier = Modifier.padding(top = 2.dp))
                 }
             }
-            IconButton(onClick = onStar, modifier = Modifier.size(36.dp)) {
+            val starScale = remember { androidx.compose.animation.core.Animatable(1f) }
+            var lastFlag by remember { mutableStateOf(c.flagged) }
+            LaunchedEffect(c.flagged) {
+                if (c.flagged != lastFlag) {
+                    lastFlag = c.flagged
+                    starScale.animateTo(1.45f, tween(110))
+                    starScale.animateTo(1f, spring(dampingRatio = Spring.DampingRatioMediumBouncy))
+                }
+            }
+            IconButton(onClick = onStar, modifier = Modifier.size(36.dp).graphicsLayer { scaleX = starScale.value; scaleY = starScale.value }) {
                 Icon(
                     if (c.flagged) Icons.Outlined.Star else Icons.Outlined.StarOutline,
                     if (c.flagged) "Unstar" else "Star",

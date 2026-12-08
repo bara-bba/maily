@@ -13,6 +13,11 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -154,7 +159,15 @@ private fun App(openKey: String?, onOpenKeyHandled: () -> Unit, vm: MailViewMode
         contentColor = MaterialTheme.colorScheme.onBackground,
     ) {
         Box(Modifier.fillMaxSize().safeDrawingPadding()) {
-            NavHost(navController = nav, startDestination = "list") {
+            NavHost(
+                navController = nav,
+                startDestination = "list",
+                // Screens slide in from the right and fade; back reverses it.
+                enterTransition = { slideInHorizontally(tween(260)) { it / 4 } + fadeIn(tween(220)) },
+                exitTransition = { slideOutHorizontally(tween(260)) { -it / 8 } + fadeOut(tween(180)) },
+                popEnterTransition = { slideInHorizontally(tween(260)) { -it / 8 } + fadeIn(tween(220)) },
+                popExitTransition = { slideOutHorizontally(tween(260)) { it / 4 } + fadeOut(tween(180)) },
+            ) {
                 composable("list") {
                     MailListScreen(
                         vm = vm,
@@ -191,7 +204,7 @@ private fun App(openKey: String?, onOpenKeyHandled: () -> Unit, vm: MailViewMode
                 composable("add-imap") { AddImapScreen(vm, onDone = { nav.popIf("add-imap") }) }
                 composable("settings") { SettingsScreen(vm, onBack = { nav.popIf("settings") }) }
             }
-            SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).padding(bottom = 96.dp))
+            SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).padding(bottom = 84.dp))
         }
     }
 }
