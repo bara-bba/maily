@@ -165,6 +165,10 @@ class MailViewModel(app: Application) : AndroidViewModel(app) {
 
     private val opsMutex = Mutex()
 
+    /** Android cuts sockets of background apps; only talk to servers while we're visible. */
+    private var inForeground = true
+    private var refreshWhenVisible = false
+
     private val _pendingCount = MutableStateFlow(cache.ops().size)
     /** Changes saved on the phone but not yet on the server. */
     val pendingCount: StateFlow<Int> = _pendingCount.asStateFlow()
@@ -247,6 +251,18 @@ class MailViewModel(app: Application) : AndroidViewModel(app) {
             accounts.value.forEach { a -> launch { loadFolders(a.id, force = true, quiet = true) } }
         }
         MailCheckWorker.schedule(app, settings.value)
+        // Self-heal: while the "can't reach" banner shows and the phone is online, retry every 30 s.
+        viewModelScope.launch {
+            while (true) {
+                delay(30_000)
+                if (inForeground && _deviceOnline.value && (_offline.value.isNotEmpty() || _errors.value.isNotEmpty()) &&
+                    !_refreshing.value
+                ) {
+                    client.dropConnections()
+                    refresh()
+                }
+            }
+        }
     }
 
     fun account(id: String) = store.get(id)
@@ -293,18 +309,26 @@ class MailViewModel(app: Application) : AndroidViewModel(app) {
 
     fun onPause() {
         pausedAt = System.currentTimeMillis()
+        inForeground = false
     }
 
-    /** App came back to the foreground: refresh if the list is more than 30 s old. */
+    /** App came back to the foreground. */
     fun onResume() {
-        // After a minute in the background Android has usually cut our sockets: start fresh.
-        if (pausedAt > 0 && System.currentTimeMillis() - pausedAt > 60_000) client.dropConnections()
-        if (System.currentTimeMillis() - lastRefresh > 30_000) refresh()
+        inForeground = true
+        val away = if (pausedAt > 0) System.currentTimeMillis() - pausedAt else 0L
+        // After a while in the background Android has usually cut our sockets: start fresh.
+        if (away > 15_000) client.dropConnections()
+        val troubled = _offline.value.isNotEmpty() || _errors.value.isNotEmpty()
+        if (refreshWhenVisible || troubled || System.currentTimeMillis() - lastRefresh > 30_000) {
+            refreshWhenVisible = false
+            refresh()
+        }
     }
 
     fun refresh() {
         val targets = scope(_current.value, accounts.value)
         if (targets.isEmpty()) return
+        if (!inForeground) { refreshWhenVisible = true; return } // background: do it on resume
         lastRefresh = System.currentTimeMillis()
         viewModelScope.launch {
             _refreshing.value = true

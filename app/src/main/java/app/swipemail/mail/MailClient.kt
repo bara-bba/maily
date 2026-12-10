@@ -55,6 +55,7 @@ fun Throwable.isOffline(): Boolean {
             t is javax.mail.StoreClosedException || t is javax.mail.FolderClosedException
         ) return true
         if (t is IOException && t !is javax.mail.internet.ParseException) return true
+        if (t is IllegalStateException && t.message.orEmpty().contains("closed", ignoreCase = true)) return true
         // Server/connection drops that arrive as plain text (e.g. "* BYE … SocketException: …connection abort").
         val m = t.message.orEmpty()
         if (listOf("SocketException", "connection abort", "Connection reset", "Broken pipe", "timed out",
@@ -149,10 +150,12 @@ class MailClient(private val context: Context, private val accounts: AccountStor
                 val store = connectShared(a)
                 try {
                     block(store)
-                } catch (e: MessagingException) {
+                } catch (e: Exception) {
                     // Only a dropped connection (sleep, network change) is worth one reconnect + retry.
+                    // "Closed folder" arrives as IllegalStateException when the socket died mid-operation.
+                    if (e !is MessagingException && e !is IllegalStateException) throw e
                     if (e is AuthenticationFailedException) throw e
-                    if (store.isConnected && !e.isOffline()) throw e
+                    if (e is MessagingException && store.isConnected && !e.isOffline()) throw e
                     connectLock(a).withLock {
                         if (stores[a.id] === store) {
                             stores.remove(a.id)
