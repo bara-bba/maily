@@ -347,6 +347,31 @@ class MailClient(private val context: Context, private val accounts: AccountStor
             }
         }
 
+    /**
+     * Incremental sync against what we already have (UIDs [knownMin]..[knownMax]):
+     * full headers only for messages newer than [knownMax], and just FLAGS for the known range
+     * (cheap; also reveals messages deleted elsewhere). Null = cache unusable, do a full page.
+     */
+    suspend fun sync(a: Account, folder: String, uidValidity: Long, knownMin: Long, knownMax: Long): SyncResult? =
+        withStore(a) { store ->
+            store.inFolder(folder, Folder.READ_ONLY) { f ->
+                if (f.uidValidity != uidValidity) return@inFolder null
+                val top = f.uidNext - 1
+                val fresh = if (top > knownMax) {
+                    val msgs = f.getMessagesByUID(knownMax + 1, UIDFolder.LASTUID).filter { f.getUID(it) > knownMax }
+                    if (msgs.size > 200) return@inFolder null // far behind: a fresh page is cheaper
+                    val arr = msgs.toTypedArray()
+                    f.fetch(arr, fetchProfile())
+                    arr.filterNot { it.isSet(Flags.Flag.DELETED) }.map { summarize(a, folder, f, it) }
+                } else emptyList()
+                val known = f.getMessagesByUID(knownMin, knownMax)
+                f.fetch(known, FetchProfile().apply { add(FetchProfile.Item.FLAGS); add(UIDFolder.FetchProfileItem.UID) })
+                val flags = known.filterNot { it.isExpunged || it.isSet(Flags.Flag.DELETED) }
+                    .associate { f.getUID(it) to (it.isSet(Flags.Flag.SEEN) to it.isSet(Flags.Flag.FLAGGED)) }
+                SyncResult(fresh, flags)
+            }
+        }
+
     /** New INBOX mail since [sinceUid]. Returns (highest UID seen, new messages). */
     suspend fun newSince(a: Account, sinceUid: Long?): Pair<Long, List<MailSummary>> =
         withStore(a) { store ->

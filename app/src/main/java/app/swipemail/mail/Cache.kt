@@ -140,6 +140,27 @@ class MailCache(context: Context) {
         atomicWrite(opsFile, a.toString())
     }
 
+    /** Hide messages with a queued delete/move and show queued read/star changes. */
+    fun applyPending(items: List<MailSummary>): List<MailSummary> {
+        val ops = ops()
+        if (ops.isEmpty()) return items
+        val gone = mutableSetOf<String>()
+        val flags = mutableMapOf<String, (MailSummary) -> MailSummary>()
+        ops.forEach { op ->
+            op.uids.forEach { uid ->
+                val key = "${op.accountId}|${op.folder}|$uid"
+                when (op.type) {
+                    OpType.DELETE, OpType.MOVE -> gone += key
+                    OpType.SEEN -> flags[key] = { it.copy(seen = true) }
+                    OpType.UNSEEN -> flags[key] = { it.copy(seen = false) }
+                    OpType.FLAG -> flags[key] = { it.copy(flagged = true) }
+                    OpType.UNFLAG -> flags[key] = { it.copy(flagged = false) }
+                }
+            }
+        }
+        return items.filterNot { it.key in gone }.map { m -> flags[m.key]?.invoke(m) ?: m }
+    }
+
     fun clearAccount(accountId: String) = synchronized(lock) {
         File(lists, accountId).deleteRecursively()
         writeOps(ops().filterNot { it.accountId == accountId })

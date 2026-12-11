@@ -17,6 +17,7 @@ import app.swipemail.mail.CachedList
 import app.swipemail.mail.MailCache
 import app.swipemail.mail.MailClient
 import app.swipemail.mail.isOffline
+import app.swipemail.mail.merged
 import java.util.concurrent.TimeUnit
 
 /**
@@ -45,18 +46,33 @@ class MailCheckWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(
                     else cache.updateOp(op.copy(attempts = op.attempts + 1, lastError = e.message))
                 }
             }
-            // 2. New mail.
+            // 2. Sync each INBOX: new mail + read/star/deleted changes, saved to the offline cache,
+            //    then download the content of the newest emails so they open instantly.
             for (a in accounts) {
                 try {
-                    val (top, fresh) = client.newSince(a, settings.lastUid(a.id))
-                    settings.setLastUid(a.id, top)
-                    if (fresh.isEmpty()) continue
+                    val last = settings.lastUid(a.id)
                     val old = cache.loadList(a.id, "INBOX")
-                    if (old != null) {
-                        val merged = (fresh + old.items).distinctBy { it.key }.sortedByDescending { it.date }
-                        cache.saveList(a.id, "INBOX", CachedList(old.uidValidity, merged, old.hasMore))
+                    val list: CachedList = if (old != null && old.items.isNotEmpty() && old.uidValidity != 0L) {
+                        client.sync(a, "INBOX", old.uidValidity, old.items.minOf { it.uid }, old.items.maxOf { it.uid })
+                            ?.let { old.merged(it) }
+                            ?: client.fetchPage(a, "INBOX").let { CachedList(it.uidValidity, it.items, it.hasMore) }
+                    } else {
+                        client.fetchPage(a, "INBOX").let { CachedList(it.uidValidity, it.items, it.hasMore) }
                     }
-                    if (settings.settings.value.notifications) Notifier.notify(ctx, a, fresh)
+                    cache.saveList(a.id, "INBOX", list)
+
+                    val top = list.items.maxOfOrNull { it.uid } ?: 0L
+                    val fresh = if (last == null) emptyList() else list.items.filter { it.uid > last && !it.seen }
+                    if (top > 0) settings.setLastUid(a.id, top)
+                    if (fresh.isNotEmpty() && settings.settings.value.notifications) {
+                        Notifier.notify(ctx, a, cache.applyPending(fresh))
+                    }
+
+                    list.items.take(PREFETCH).forEach { m ->
+                        if (cache.loadBody(m.key) == null) {
+                            runCatching { cache.saveBody(m.key, client.loadBody(a, m.folder, m.uid)) }
+                        }
+                    }
                 } catch (_: Exception) {
                     // Offline, expired Google grant, etc.: try again next run.
                 }
@@ -69,6 +85,8 @@ class MailCheckWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(
 
     companion object {
         private const val PERIODIC = "mail-check"
+        /** Newest emails whose content is downloaded in the background. */
+        private const val PREFETCH = 20
         private const val ONCE = "mail-check-now"
 
         private val constraints = Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()

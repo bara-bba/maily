@@ -142,6 +142,19 @@ data class MailBody(
     }
 }
 
+/** Result of an incremental sync: new messages + current flags of the ones we know (uid → seen, flagged). */
+data class SyncResult(val newItems: List<MailSummary>, val flags: Map<Long, Pair<Boolean, Boolean>>)
+
+/** Apply a sync to a cached listing: add new, drop vanished, refresh read/star state. */
+fun CachedList.merged(r: SyncResult): CachedList {
+    val kept = items.mapNotNull { m ->
+        val f = r.flags[m.uid] ?: return@mapNotNull null // deleted/moved elsewhere
+        if (m.seen == f.first && m.flagged == f.second) m else m.copy(seen = f.first, flagged = f.second)
+    }
+    val all = (r.newItems + kept).distinctBy { it.uid }.sortedByDescending { it.date }
+    return copy(items = all)
+}
+
 /** One page of a folder listing. */
 data class Page(val uidValidity: Long, val items: List<MailSummary>, val hasMore: Boolean)
 

@@ -34,6 +34,7 @@ import app.swipemail.mail.Threading
 import app.swipemail.mail.UnsubscribeTarget
 import app.swipemail.mail.htmlToText
 import app.swipemail.mail.isOffline
+import app.swipemail.mail.merged
 import app.swipemail.sync.MailCheckWorker
 import com.google.android.gms.auth.api.identity.AuthorizationResult
 import kotlinx.coroutines.Dispatchers
@@ -300,7 +301,7 @@ class MailViewModel(app: Application) : AndroidViewModel(app) {
         val k = lk(accountId, folder)
         if (_lists.value.containsKey(k)) return
         val c = cache.loadList(accountId, folder) ?: return
-        _lists.update { it + (k to ListState(c.items, c.hasMore, false, c.uidValidity)) }
+        _lists.update { it + (k to ListState(pendingOverlay(c.items), c.hasMore, false, c.uidValidity)) }
     }
 
     private var lastRefresh = 0L
@@ -338,42 +339,28 @@ class MailViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private fun pendingOverlay(items: List<MailSummary>): List<MailSummary> {
-        val ops = cache.ops()
-        if (ops.isEmpty()) return items
-        val gone = mutableSetOf<String>()
-        val flags = mutableMapOf<String, (MailSummary) -> MailSummary>()
-        ops.forEach { op ->
-            op.uids.forEach { uid ->
-                val key = "${op.accountId}|${op.folder}|$uid"
-                when (op.type) {
-                    OpType.DELETE, OpType.MOVE -> gone += key
-                    OpType.SEEN -> flags[key] = { it.copy(seen = true) }
-                    OpType.UNSEEN -> flags[key] = { it.copy(seen = false) }
-                    OpType.FLAG -> flags[key] = { it.copy(flagged = true) }
-                    OpType.UNFLAG -> flags[key] = { it.copy(flagged = false) }
-                }
-            }
-        }
-        return items.filterNot { it.key in gone }.map { m -> flags[m.key]?.invoke(m) ?: m }
-    }
+    private fun pendingOverlay(items: List<MailSummary>): List<MailSummary> = cache.applyPending(items)
 
     private suspend fun refreshList(a: Account, folder: String, attempt: Int = 0) {
         val k = lk(a.id, folder)
         try {
-            val page = client.fetchPage(a, folder)
-            val fresh = pendingOverlay(page.items)
             val old = _lists.value[k]
-            val merged = if (old == null || old.uidValidity != page.uidValidity || page.items.isEmpty()) {
-                ListState(fresh, page.hasMore, false, page.uidValidity)
+            // Fast path: we have this folder cached → only ask for what's new + flag changes.
+            val synced = if (old != null && old.items.isNotEmpty() && old.uidValidity != 0L) {
+                client.sync(a, folder, old.uidValidity, old.items.minOf { it.uid }, old.items.maxOf { it.uid })
+                    ?.let { r -> CachedList(old.uidValidity, old.items, old.hasMore).merged(r) }
+            } else null
+            val merged = if (synced != null) {
+                ListState(pendingOverlay(synced.items), old!!.hasMore, false, old.uidValidity)
             } else {
-                val minFresh = page.items.minOf { it.uid }
-                val older = old.items.filter { it.uid < minFresh }
-                ListState(fresh + older, if (older.isEmpty()) page.hasMore else old.hasMore, false, page.uidValidity)
+                val page = client.fetchPage(a, folder)
+                ListState(pendingOverlay(page.items), page.hasMore, false, page.uidValidity)
             }
             _lists.update { it + (k to merged) }
             persist(a.id, folder)
-            if (folder.equals("INBOX", true)) page.items.maxOfOrNull { it.uid }?.let { settingsStore.setLastUid(a.id, it) }
+            if (folder.equals("INBOX", true)) merged.items.maxOfOrNull { it.uid }?.let { settingsStore.setLastUid(a.id, it) }
+            // Pre-download the newest emails so opening them is instant.
+            merged.items.take(PREFETCH_COUNT).forEach { loadBody(it, prefetch = true) }
             reachable(a.id)
             _errors.update { it - a.id }
         } catch (e: GoogleConsentRequired) {
@@ -1062,5 +1049,6 @@ class MailViewModel(app: Application) : AndroidViewModel(app) {
 
     companion object {
         const val UNDO_MS = 4_000L
+        const val PREFETCH_COUNT = 15
     }
 }
