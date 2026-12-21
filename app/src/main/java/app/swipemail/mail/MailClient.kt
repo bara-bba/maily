@@ -372,6 +372,84 @@ class MailClient(private val context: Context, private val accounts: AccountStor
             }
         }
 
+    // --- Offline archive ---------------------------------------------------------
+
+    /** Folders that make up "all your mail": Gmail's All Mail, or every folder except Trash/Spam/Drafts. */
+    suspend fun archiveFolders(a: Account): List<MailFolder> {
+        val all = listFolders(a)
+        all.firstOrNull { it.role == FolderRole.ALL }?.let { return listOf(it) }
+        return all.filter { it.role !in setOf(FolderRole.TRASH, FolderRole.JUNK, FolderRole.DRAFTS, FolderRole.FLAGGED, FolderRole.IMPORTANT) }
+    }
+
+    /** (UIDVALIDITY, every UID in the folder). One cheap command, even for 50k messages. */
+    suspend fun uidList(a: Account, folder: String): Pair<Long, List<Long>> = withStore(a) { store ->
+        store.inFolder(folder, Folder.READ_ONLY) { f ->
+            if (f.messageCount == 0) return@inFolder f.uidValidity to emptyList()
+            val msgs = f.getMessagesByUID(1, UIDFolder.LASTUID)
+            f.uidValidity to msgs.map { f.getUID(it) }
+        }
+    }
+
+    /** Envelope + flags for the given UIDs (no bodies). */
+    suspend fun archiveHeaders(a: Account, folder: String, uids: List<Long>): List<ArchiveHeader> = withStore(a) { store ->
+        store.inFolder(folder, Folder.READ_ONLY) { f ->
+            val msgs = f.getMessagesByUID(uids.toLongArray()).filterNotNull().toTypedArray()
+            f.fetch(msgs, FetchProfile().apply {
+                add(FetchProfile.Item.ENVELOPE); add(FetchProfile.Item.FLAGS); add(UIDFolder.FetchProfileItem.UID)
+            })
+            msgs.filterNot { it.isExpunged }.map { m ->
+                val from = m.from?.firstOrNull() as? InternetAddress
+                val rcpt = (m.getRecipients(Message.RecipientType.TO).orEmpty() + m.getRecipients(Message.RecipientType.CC).orEmpty())
+                ArchiveHeader(
+                    uid = f.getUID(m),
+                    messageId = (m as? MimeMessage)?.messageID?.trim(),
+                    fromName = from?.personal?.takeIf { it.isNotBlank() } ?: from?.address ?: "",
+                    fromAddress = from?.address ?: "",
+                    recipients = rcpt.joinToString(", ") { it.toUnicodeString() },
+                    subject = m.subject.orEmpty(),
+                    date = (m.receivedDate ?: m.sentDate)?.time ?: 0L,
+                    seen = m.isSet(Flags.Flag.SEEN),
+                    flagged = m.isSet(Flags.Flag.FLAGGED),
+                )
+            }
+        }
+    }
+
+    /**
+     * Plain text of each message for the search index: only the text part is downloaded
+     * (never attachments or images). Missing/deleted messages map to "".
+     */
+    suspend fun archiveText(a: Account, folder: String, uids: List<Long>): Map<Long, String> = withStore(a) { store ->
+        store.inFolder(folder, Folder.READ_ONLY) { f ->
+            val msgs = f.getMessagesByUID(uids.toLongArray())
+            val present = msgs.filterNotNull().toTypedArray()
+            f.fetch(present, FetchProfile().apply { add(FetchProfile.Item.CONTENT_INFO); add(UIDFolder.FetchProfileItem.UID) })
+            val out = HashMap<Long, String>()
+            uids.forEach { out[it] = "" }
+            present.forEach { m ->
+                val text = runCatching { textOf(m) }.getOrNull().orEmpty()
+                out[f.getUID(m)] = cleanPreview(text).take(ARCHIVE_TEXT_CHARS)
+            }
+            out
+        }
+    }
+
+    /** First text/plain part, else the HTML converted to text. Skips attachments. */
+    private fun textOf(p: Part): String? {
+        if (Part.ATTACHMENT.equals(p.disposition, ignoreCase = true)) return null
+        if (p.isMimeType("text/plain")) return p.content as? String
+        if (p.isMimeType("multipart/*")) {
+            val mp = p.content as Multipart
+            val parts = (0 until mp.count).map { mp.getBodyPart(it) }
+            parts.firstOrNull { it.isMimeType("text/plain") && !Part.ATTACHMENT.equals(it.disposition, true) }
+                ?.let { return it.content as? String }
+            for (bp in parts) textOf(bp)?.let { return it }
+            return null
+        }
+        if (p.isMimeType("text/html")) return (p.content as? String)?.let { htmlToText(it) }
+        return null
+    }
+
     /** New INBOX mail since [sinceUid]. Returns (highest UID seen, new messages). */
     suspend fun newSince(a: Account, sinceUid: Long?): Pair<Long, List<MailSummary>> =
         withStore(a) { store ->
@@ -640,6 +718,9 @@ class MailClient(private val context: Context, private val accounts: AccountStor
             }
             return parts.joinToString(" ← ")
         }
+
+        /** Characters of text kept per message in the search index. */
+        const val ARCHIVE_TEXT_CHARS = 12_000
 
         /** Parallel IMAP connections per account. */
         const val PARALLEL = 4

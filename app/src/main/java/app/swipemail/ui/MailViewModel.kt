@@ -35,7 +35,9 @@ import app.swipemail.mail.UnsubscribeTarget
 import app.swipemail.mail.htmlToText
 import app.swipemail.mail.isOffline
 import app.swipemail.mail.merged
+import app.swipemail.sync.ArchiveWorker
 import app.swipemail.sync.MailCheckWorker
+import app.swipemail.mail.ArchiveDb
 import com.google.android.gms.auth.api.identity.AuthorizationResult
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -72,6 +74,8 @@ data class SearchState(
     val loading: Boolean = false,
     /** True when results come from saved mail because the server was unreachable. */
     val local: Boolean = false,
+    /** Results come from the offline archive (instant); false = Gmail/server search. */
+    val fromArchive: Boolean = false,
 )
 
 data class RemotePart(val accountId: String, val folder: String, val uid: Long, val partPath: String)
@@ -252,6 +256,7 @@ class MailViewModel(app: Application) : AndroidViewModel(app) {
             accounts.value.forEach { a -> launch { loadFolders(a.id, force = true, quiet = true) } }
         }
         MailCheckWorker.schedule(app, settings.value)
+        if (settings.value.archive) ArchiveWorker.schedule(app)
         // Self-heal: while the "can't reach" banner shows and the phone is online, retry every 30 s.
         viewModelScope.launch {
             while (true) {
@@ -584,6 +589,7 @@ class MailViewModel(app: Application) : AndroidViewModel(app) {
         if (target.isEmpty()) return
         patch(target.map { it.key }.toSet()) { it.copy(seen = seen) }
         enqueue(target, if (seen) OpType.SEEN else OpType.UNSEEN)
+        viewModelScope.launch(Dispatchers.IO) { target.forEach { m -> m.messageId?.let { archive.updateFlags(m.accountId, it, seen, null) } } }
     }
 
     fun setFlagged(items: List<MailSummary>, flagged: Boolean) {
@@ -591,6 +597,7 @@ class MailViewModel(app: Application) : AndroidViewModel(app) {
         if (target.isEmpty()) return
         patch(target.map { it.key }.toSet()) { it.copy(flagged = flagged) }
         enqueue(target, if (flagged) OpType.FLAG else OpType.UNFLAG)
+        viewModelScope.launch(Dispatchers.IO) { target.forEach { m -> m.messageId?.let { archive.updateFlags(m.accountId, it, null, flagged) } } }
     }
 
     fun delete(items: List<MailSummary>) {
@@ -620,6 +627,11 @@ class MailViewModel(app: Application) : AndroidViewModel(app) {
      * the Undo window. Closing the app can't lose it; Undo deletes the queued change.
      */
     private fun commitNow(items: List<MailSummary>, label: String, type: OpType, target: String?) {
+        if (type == OpType.DELETE) {
+            viewModelScope.launch(Dispatchers.IO) {
+                items.groupBy { it.accountId }.forEach { (acc, ms) -> archive.removeByMessageIds(acc, ms.mapNotNull { it.messageId }) }
+            }
+        }
         val keys = items.map { it.key }.toSet()
         _selection.update { it - keys }
         remove(items)
@@ -691,12 +703,44 @@ class MailViewModel(app: Application) : AndroidViewModel(app) {
         _search.value = null
     }
 
+    private val archive = ArchiveDb.get(app)
+    private var searchJob: Job? = null
+
+    /** As-you-type search in the offline archive (plus anything already in the lists). */
+    fun searchLocal(query: String, debounceMs: Long = 180) {
+        val q = query.trim()
+        searchJob?.cancel()
+        if (q.length < 2) { _search.value = SearchState(q); return }
+        searchJob = viewModelScope.launch {
+            delay(debounceMs)
+            val account = _current.value.accountId
+            val fromDb = withContext(Dispatchers.IO) { archive.search(q, account) }
+            val fromLists = localSearch(q).filter { account == null || it.accountId == account }
+            // Same email can be in the inbox list and in the archive (All Mail): keep one.
+            val seen = HashSet<String>()
+            val merged = (fromLists + fromDb).filter { m -> seen.add(m.messageId ?: m.key) }
+            _search.value = SearchState(q, merged.sortedByDescending { it.date }, false, fromArchive = true)
+        }
+    }
+
+    /** Keyboard "search": instant local results; server search only if there's no archive yet. */
     fun search(query: String) {
         val q = query.trim()
         if (q.isEmpty()) { _search.value = SearchState(""); return }
+        viewModelScope.launch {
+            val hasArchive = withContext(Dispatchers.IO) { archive.stats().headers } > 0
+            if (hasArchive) searchLocal(q, debounceMs = 0) else searchServer(q)
+        }
+    }
+
+    /** Ask Gmail / the IMAP server directly (slower, but covers mail not archived yet). */
+    fun searchServer(query: String) {
+        val q = query.trim()
+        if (q.isEmpty()) return
+        searchJob?.cancel()
         _search.value = SearchState(q, emptyList(), loading = true)
         val targets = scope(_current.value, accounts.value)
-        viewModelScope.launch {
+        searchJob = viewModelScope.launch {
             var anyOffline = false
             val results = targets.map { (a, folder) ->
                 // Gmail: search All Mail so every label is covered.
@@ -720,6 +764,23 @@ class MailViewModel(app: Application) : AndroidViewModel(app) {
             it.subject.contains(q, true) || it.fromName.contains(q, true) || it.fromAddress.contains(q, true) ||
                 it.to.any { t -> t.contains(q, true) }
         }.distinctBy { it.key }
+
+    // --- Offline archive -----------------------------------------------------
+
+    fun archiveStats(): app.swipemail.mail.ArchiveStats = archive.stats()
+
+    fun archiveDownloadNow() {
+        if (!settings.value.archive) updateSettings { it.copy(archive = true) }
+        ArchiveWorker.startNow(getApplication())
+        _messages.tryEmit("Downloading your mail archive in the background")
+    }
+
+    fun archiveDelete() {
+        updateSettings { it.copy(archive = false) }
+        ArchiveWorker.stop(getApplication())
+        viewModelScope.launch(Dispatchers.IO) { archive.clearAll() }
+        _messages.tryEmit("Offline archive deleted")
+    }
 
     // --- Attachments -------------------------------------------------------
 
@@ -1039,6 +1100,7 @@ class MailViewModel(app: Application) : AndroidViewModel(app) {
         client.disconnect(a.id)
         store.remove(a.id)
         cache.clearAccount(a.id)
+        viewModelScope.launch(Dispatchers.IO) { archive.clearAccount(a.id) }
         settingsStore.clearAccount(a.id)
         _lists.update { m -> m.filterKeys { !it.startsWith(a.id + "|") } }
         _folders.update { it - a.id }

@@ -274,8 +274,8 @@ private fun SearchBar(vm: MailViewModel, initial: String) {
     Row(Modifier.fillMaxWidth().padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
         IconButton(onClick = { vm.closeSearch() }) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Close search") }
         TextField(
-            value = q, onValueChange = { q = it },
-            placeholder = { Text("Search mail", color = n.tertiary) },
+            value = q, onValueChange = { q = it; vm.searchLocal(it) }, // instant, from the offline archive
+            placeholder = { Text("Search all mail", color = n.tertiary) },
             singleLine = true,
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
             keyboardActions = KeyboardActions(onSearch = { vm.search(q) }),
@@ -283,6 +283,17 @@ private fun SearchBar(vm: MailViewModel, initial: String) {
             modifier = Modifier.weight(1f).focusRequester(focus),
         )
         if (q.isNotEmpty()) IconButton(onClick = { q = ""; vm.search("") }) { Icon(Icons.Outlined.Close, "Clear", tint = n.secondary) }
+    }
+    val st by vm.search.collectAsStateWithLifecycle()
+    val cur = st
+    if (cur != null && cur.query.length >= 2 && !cur.loading) {
+        Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                if (cur.fromArchive) "${cur.results.size} found on the phone" else "${cur.results.size} found on the server",
+                style = MaterialTheme.typography.labelMedium, color = n.tertiary, modifier = Modifier.weight(1f),
+            )
+            if (cur.fromArchive) TextButton(onClick = { vm.searchServer(q) }) { Text("Search on server") }
+        }
     }
     HorizontalDivider(color = n.divider)
 }
@@ -402,7 +413,7 @@ private fun MailList(vm: MailViewModel, listState: LazyListState, onOpen: (MailS
             accounts.isEmpty() ->
                 EmptyState("No accounts yet", "Add a Gmail or IMAP account to get started.", "Add account", onAccounts)
             search != null && search!!.query.isBlank() ->
-                EmptyState("Search", "Sender, recipient, subject or text. Press search on the keyboard.", null, null)
+                EmptyState("Search", "Sender, recipient, subject or text. Results appear as you type.", null, null)
             search?.loading == true ->
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
             conversations.isEmpty() && !refreshing ->

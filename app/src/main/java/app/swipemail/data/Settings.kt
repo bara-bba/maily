@@ -10,6 +10,8 @@ data class AppSettings(
     /** Minutes between background checks (WorkManager minimum is 15). */
     val checkMinutes: Int = 15,
     val conversations: Boolean = true,
+    /** Keep an offline copy (headers + text) of all mail for instant search. */
+    val archive: Boolean = true,
 )
 
 class SettingsStore(context: Context) {
@@ -22,6 +24,7 @@ class SettingsStore(context: Context) {
         notifications = prefs.getBoolean("notifications", true),
         checkMinutes = prefs.getInt("checkMinutes", 15),
         conversations = prefs.getBoolean("conversations", true),
+        archive = prefs.getBoolean("archive", true),
     )
 
     fun update(f: (AppSettings) -> AppSettings) {
@@ -30,6 +33,7 @@ class SettingsStore(context: Context) {
             .putBoolean("notifications", s.notifications)
             .putInt("checkMinutes", s.checkMinutes)
             .putBoolean("conversations", s.conversations)
+            .putBoolean("archive", s.archive)
             .apply()
         _settings.value = s
     }

@@ -88,6 +88,8 @@ fun SettingsScreen(vm: MailViewModel, onBack: () -> Unit) {
                 s.conversations,
             ) { on -> vm.updateSettings { it.copy(conversations = on) } }
             HorizontalDivider(color = n.divider)
+            ArchiveSection(vm)
+            HorizontalDivider(color = n.divider)
             SyncStatus(vm)
             HorizontalDivider(color = n.divider)
             ConnectionTest(vm)
@@ -167,5 +169,62 @@ private fun SyncStatus(vm: MailViewModel) {
             }
         }
         TextButton(onClick = { vm.syncNow() }) { Text("Sync now") }
+    }
+}
+
+@Composable
+private fun ArchiveSection(vm: MailViewModel) {
+    val n = LocalNeutrals.current
+    val s by vm.settings.collectAsStateWithLifecycle()
+    var stats by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<app.swipemail.mail.ArchiveStats?>(null) }
+    var confirmDelete by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+    // Refresh progress every few seconds while this screen is open.
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        while (true) {
+            stats = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { vm.archiveStats() }
+            kotlinx.coroutines.delay(3_000)
+        }
+    }
+    Column(Modifier.padding(horizontal = 20.dp, vertical = 14.dp)) {
+        Text("Offline archive", style = MaterialTheme.typography.titleMedium)
+        Text(
+            "A copy of every email's sender, subject and text on the phone, so search is instant and works offline. " +
+                "Images and attachments are not included. Downloads on Wi-Fi while charging.",
+            style = MaterialTheme.typography.bodyMedium, color = n.secondary,
+        )
+        stats?.let { st ->
+            val total = maxOf(st.serverTotal, st.headers)
+            val mb = st.bytes / (1024 * 1024)
+            Text(
+                when {
+                    !s.archive -> "Off"
+                    total == 0 -> "Waiting for Wi-Fi + charger to start…"
+                    st.withText >= total -> "Complete: ${"%,d".format(total)} emails · $mb MB"
+                    else -> "${"%,d".format(st.withText)} of ${"%,d".format(total)} emails downloaded · $mb MB"
+                },
+                style = MaterialTheme.typography.labelMedium, color = n.tertiary, modifier = Modifier.padding(top = 6.dp),
+            )
+            if (s.archive && total > 0 && st.withText < total) {
+                androidx.compose.material3.LinearProgressIndicator(
+                    progress = { st.withText.toFloat() / total },
+                    modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                )
+            }
+        }
+        Row {
+            TextButton(onClick = { vm.archiveDownloadNow() }) { Text("Download now") }
+            if (s.archive) TextButton(onClick = { confirmDelete = true }) { Text("Delete archive", color = DangerRed) }
+        }
+        Text("\"Download now\" also uses mobile data and doesn't need a charger.",
+            style = MaterialTheme.typography.labelMedium, color = n.tertiary)
+    }
+    if (confirmDelete) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { confirmDelete = false },
+            title = { Text("Delete the offline archive?") },
+            text = { Text("Frees the space on the phone and stops archiving. Your emails stay on the server; search falls back to Gmail.") },
+            confirmButton = { TextButton(onClick = { vm.archiveDelete(); confirmDelete = false }) { Text("Delete", color = DangerRed) } },
+            dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Cancel") } },
+        )
     }
 }
