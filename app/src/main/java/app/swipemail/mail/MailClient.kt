@@ -399,13 +399,14 @@ class MailClient(private val context: Context, private val accounts: AccountStor
             })
             msgs.filterNot { it.isExpunged }.map { m ->
                 val from = m.from?.firstOrNull() as? InternetAddress
-                val rcpt = (m.getRecipients(Message.RecipientType.TO).orEmpty() + m.getRecipients(Message.RecipientType.CC).orEmpty())
+                val rcpt: List<javax.mail.Address> = (m.getRecipients(Message.RecipientType.TO)?.toList() ?: emptyList()) +
+                    (m.getRecipients(Message.RecipientType.CC)?.toList() ?: emptyList())
                 ArchiveHeader(
                     uid = f.getUID(m),
                     messageId = (m as? MimeMessage)?.messageID?.trim(),
                     fromName = from?.personal?.takeIf { it.isNotBlank() } ?: from?.address ?: "",
                     fromAddress = from?.address ?: "",
-                    recipients = rcpt.joinToString(", ") { it.toUnicodeString() },
+                    recipients = rcpt.joinToString(", ") { addr -> addr.toUnicodeString() },
                     subject = m.subject.orEmpty(),
                     date = (m.receivedDate ?: m.sentDate)?.time ?: 0L,
                     seen = m.isSet(Flags.Flag.SEEN),
