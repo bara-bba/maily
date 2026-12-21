@@ -53,6 +53,7 @@ import app.swipemail.sync.Notifier
 import app.swipemail.ui.AccountsScreen
 import app.swipemail.ui.AddImapScreen
 import app.swipemail.ui.ComposeScreen
+import app.swipemail.ui.ImportScreen
 import app.swipemail.ui.MailListScreen
 import app.swipemail.ui.MailViewModel
 import app.swipemail.ui.MailyTheme
@@ -65,20 +66,43 @@ import kotlinx.coroutines.withTimeoutOrNull
 class MainActivity : ComponentActivity() {
     /** Message key from a tapped notification, consumed by the UI. */
     private val openKey = mutableStateOf<String?>(null)
+    /** .eml files opened or shared into the app. */
+    private val emlUris = mutableStateOf<List<Uri>>(emptyList())
+
+    private fun readEml(intent: Intent?) {
+        intent ?: return
+        val uris: List<Uri> = when (intent.action) {
+            Intent.ACTION_VIEW -> listOfNotNull(intent.data)
+            Intent.ACTION_SEND -> listOfNotNull(
+                if (Build.VERSION.SDK_INT >= 33) intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+                else @Suppress("DEPRECATION") intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)
+            )
+            Intent.ACTION_SEND_MULTIPLE ->
+                (if (Build.VERSION.SDK_INT >= 33) intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri::class.java)
+                else @Suppress("DEPRECATION") intent.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM)).orEmpty()
+            else -> emptyList()
+        }
+        if (uris.isNotEmpty()) emlUris.value = uris
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         Notifier.ensureChannel(this)
         openKey.value = intent?.getStringExtra(Notifier.EXTRA_KEY)
+        readEml(intent)
         setContent {
-            MailyTheme { App(openKey.value, onOpenKeyHandled = { openKey.value = null }) }
+            MailyTheme {
+                App(openKey.value, onOpenKeyHandled = { openKey.value = null },
+                    emlUris = emlUris.value, onEmlHandled = { emlUris.value = emptyList() })
+            }
         }
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         intent.getStringExtra(Notifier.EXTRA_KEY)?.let { openKey.value = it }
+        readEml(intent)
     }
 }
 
@@ -88,7 +112,13 @@ private fun NavHostController.popIf(routePrefix: String) {
 }
 
 @Composable
-private fun App(openKey: String?, onOpenKeyHandled: () -> Unit, vm: MailViewModel = viewModel()) {
+private fun App(
+    openKey: String?,
+    onOpenKeyHandled: () -> Unit,
+    emlUris: List<Uri> = emptyList(),
+    onEmlHandled: () -> Unit = {},
+    vm: MailViewModel = viewModel(),
+) {
     val nav = rememberNavController()
     val ctx = LocalContext.current
     val snackbar = remember { SnackbarHostState() }
@@ -138,6 +168,15 @@ private fun App(openKey: String?, onOpenKeyHandled: () -> Unit, vm: MailViewMode
     // Back from background: Gmail may have dropped the connection and new mail may be waiting.
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.onResume() }
     LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { vm.onPause() }
+
+    // .eml opened/shared from a file manager → import screen.
+    LaunchedEffect(emlUris) {
+        if (emlUris.isNotEmpty()) {
+            vm.prepareImport(emlUris)
+            onEmlHandled()
+            nav.navigate("import")
+        }
+    }
 
     LaunchedEffect(Unit) {
         vm.messages.collect { snackbar.showSnackbar(it, duration = SnackbarDuration.Short) }
@@ -202,7 +241,10 @@ private fun App(openKey: String?, onOpenKeyHandled: () -> Unit, vm: MailViewMode
                     AccountsScreen(vm, onBack = { nav.popIf("accounts") }, onAddImap = { nav.navigate("add-imap") })
                 }
                 composable("add-imap") { AddImapScreen(vm, onDone = { nav.popIf("add-imap") }) }
-                composable("settings") { SettingsScreen(vm, onBack = { nav.popIf("settings") }) }
+                composable("settings") {
+                    SettingsScreen(vm, onBack = { nav.popIf("settings") }, onImport = { nav.navigate("import") })
+                }
+                composable("import") { ImportScreen(vm, onBack = { nav.popIf("import") }) }
             }
             SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).padding(bottom = 84.dp))
         }

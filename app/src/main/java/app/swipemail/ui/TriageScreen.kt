@@ -96,7 +96,14 @@ fun TriageScreen(vm: MailViewModel, onBack: () -> Unit, onOpen: (MailSummary) ->
         Row(Modifier.fillMaxWidth().padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Back") }
             Text("Triage", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
-            Text("${deck.size} left", style = MaterialTheme.typography.bodyMedium, color = n.secondary,
+            val all by vm.triageAll.collectAsStateWithLifecycle()
+            androidx.compose.material3.FilterChip(
+                selected = !all,
+                onClick = { vm.setTriageAll(!all) },
+                label = { Text(if (all) "All" else "Unread") },
+                shape = RoundedCornerShape(8.dp),
+            )
+            Text("  ${deck.size} left", style = MaterialTheme.typography.bodyMedium, color = n.secondary,
                 modifier = Modifier.padding(end = 16.dp))
         }
 
@@ -105,6 +112,8 @@ fun TriageScreen(vm: MailViewModel, onBack: () -> Unit, onOpen: (MailSummary) ->
             if (top == null) {
                 Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
                     Text("All caught up", style = MaterialTheme.typography.titleLarge)
+                    val all by vm.triageAll.collectAsStateWithLifecycle()
+                    if (!all) TextButton(onClick = { vm.setTriageAll(true) }) { Text("Include read emails") }
                     if (skipped > 0) {
                         TextButton(onClick = vm::resetSkipped) { Text("Review $skipped skipped") }
                     }

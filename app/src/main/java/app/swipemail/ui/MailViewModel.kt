@@ -105,6 +105,9 @@ data class Draft(
     val title: String = "New message",
 )
 
+/** One .eml file waiting to be imported. */
+data class EmlPreview(val uri: String, val subject: String, val from: String, val date: java.util.Date?, val error: String? = null)
+
 data class UndoableAction(val items: List<MailSummary>, val label: String, val opIds: List<Long> = emptyList())
 
 class MailViewModel(app: Application) : AndroidViewModel(app) {
@@ -200,8 +203,13 @@ class MailViewModel(app: Application) : AndroidViewModel(app) {
     }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     /** Triage deck: individual messages on screen, minus skipped this session. */
-    val deck: StateFlow<List<MailSummary>> = combine(visible, _skipped) { list, skipped ->
-        list.filterNot { it.key in skipped }
+    /** Triage shows unread mail only unless switched to "all". */
+    private val _triageAll = MutableStateFlow(false)
+    val triageAll: StateFlow<Boolean> = _triageAll.asStateFlow()
+    fun setTriageAll(all: Boolean) { _triageAll.value = all }
+
+    val deck: StateFlow<List<MailSummary>> = combine(visible, _skipped, _triageAll) { list, skipped, all ->
+        list.filterNot { it.key in skipped || (!all && it.seen) }
     }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     val skippedCount: StateFlow<Int> = combine(visible, _skipped) { list, s -> list.count { it.key in s } }
@@ -764,6 +772,63 @@ class MailViewModel(app: Application) : AndroidViewModel(app) {
             it.subject.contains(q, true) || it.fromName.contains(q, true) || it.fromAddress.contains(q, true) ||
                 it.to.any { t -> t.contains(q, true) }
         }.distinctBy { it.key }
+
+    // --- .eml import -----------------------------------------------------------
+
+    private val _importQueue = MutableStateFlow<List<EmlPreview>>(emptyList())
+    val importQueue: StateFlow<List<EmlPreview>> = _importQueue.asStateFlow()
+    private val _importing = MutableStateFlow(false)
+    val importing: StateFlow<Boolean> = _importing.asStateFlow()
+
+    /** Read the chosen/shared .eml files and show what's in them before importing. */
+    fun prepareImport(uris: List<Uri>) {
+        viewModelScope.launch {
+            _importQueue.value = withContext(Dispatchers.IO) {
+                val cr = getApplication<Application>().contentResolver
+                val session = javax.mail.Session.getInstance(java.util.Properties())
+                uris.take(500).map { uri ->
+                    runCatching {
+                        cr.openInputStream(uri)!!.use { input ->
+                            val m = javax.mail.internet.MimeMessage(session, input)
+                            val from = (m.from?.firstOrNull() as? javax.mail.internet.InternetAddress)
+                            EmlPreview(
+                                uri.toString(),
+                                m.subject?.ifBlank { null } ?: "(no subject)",
+                                from?.personal ?: from?.address ?: "(unknown sender)",
+                                m.sentDate,
+                            )
+                        }
+                    }.getOrElse { EmlPreview(uri.toString(), uri.lastPathSegment ?: "file", "", null, error = "Not a readable email") }
+                }
+            }
+        }
+    }
+
+    fun clearImport() { _importQueue.value = emptyList() }
+
+    fun runImport(accountId: String, folder: String, onDone: () -> Unit) {
+        val a = store.get(accountId) ?: return
+        val items = _importQueue.value.filter { it.error == null }
+        if (items.isEmpty()) return
+        viewModelScope.launch {
+            _importing.value = true
+            try {
+                val raws = withContext(Dispatchers.IO) {
+                    val cr = getApplication<Application>().contentResolver
+                    items.mapNotNull { e -> runCatching { cr.openInputStream(Uri.parse(e.uri))!!.use { it.readBytes() } }.getOrNull() }
+                }
+                val n = client.importEml(a, folder, raws)
+                _messages.tryEmit("Imported $n email${if (n == 1) "" else "s"} to ${folderName(FolderRef(a.id, folder))}")
+                _importQueue.value = emptyList()
+                onDone()
+                refresh()
+            } catch (e: Exception) {
+                _messages.tryEmit(if (e.isOffline()) "Offline: import not done" else "Import failed: ${e.message}")
+            } finally {
+                _importing.value = false
+            }
+        }
+    }
 
     // --- Offline archive -----------------------------------------------------
 

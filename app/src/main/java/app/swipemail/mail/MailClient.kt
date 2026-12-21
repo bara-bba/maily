@@ -729,6 +729,25 @@ class MailClient(private val context: Context, private val accounts: AccountStor
         const val WHOLE_FETCH_LIMIT = 2_000_000
     }
 
+    /**
+     * Upload .eml files into [folder] (IMAP APPEND). The server keeps each email's own date,
+     * so imported mail sorts correctly. Marked as read. Returns how many were imported.
+     */
+    suspend fun importEml(a: Account, folder: String, raws: List<ByteArray>): Int {
+        val session = Session.getInstance(Properties())
+        val msgs = raws.mapNotNull { bytes ->
+            runCatching {
+                MimeMessage(session, ByteArrayInputStream(bytes)).apply { setFlag(Flags.Flag.SEEN, true) }
+            }.getOrNull()
+        }
+        if (msgs.isEmpty()) return 0
+        withStore(a) { store ->
+            val f = store.getFolder(folder)
+            msgs.chunked(20).forEach { batch -> f.appendMessages(batch.toTypedArray()) }
+        }
+        return msgs.size
+    }
+
     /** Permanently remove an old copy of a draft. */
     suspend fun deleteDraft(a: Account, uid: Long) {
         val drafts = folderFor(a, FolderRole.DRAFTS) ?: return

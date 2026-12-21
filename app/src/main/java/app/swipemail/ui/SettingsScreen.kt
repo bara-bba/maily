@@ -35,7 +35,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.swipemail.sync.Notifier
 
 @Composable
-fun SettingsScreen(vm: MailViewModel, onBack: () -> Unit) {
+fun SettingsScreen(vm: MailViewModel, onBack: () -> Unit, onImport: () -> Unit = {}) {
     val n = LocalNeutrals.current
     val s by vm.settings.collectAsStateWithLifecycle()
     val ctx = LocalContext.current
@@ -87,6 +87,8 @@ fun SettingsScreen(vm: MailViewModel, onBack: () -> Unit) {
                 "Show replies together in one thread, like Gmail.",
                 s.conversations,
             ) { on -> vm.updateSettings { it.copy(conversations = on) } }
+            HorizontalDivider(color = n.divider)
+            ImportEmlRow(vm, onImport)
             HorizontalDivider(color = n.divider)
             ArchiveSection(vm)
             HorizontalDivider(color = n.divider)
@@ -226,5 +228,19 @@ private fun ArchiveSection(vm: MailViewModel) {
             confirmButton = { TextButton(onClick = { vm.archiveDelete(); confirmDelete = false }) { Text("Delete", color = DangerRed) } },
             dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Cancel") } },
         )
+    }
+}
+
+@Composable
+private fun ImportEmlRow(vm: MailViewModel, onImport: () -> Unit) {
+    val n = LocalNeutrals.current
+    val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        if (uris.isNotEmpty()) { vm.prepareImport(uris); onImport() }
+    }
+    Column(Modifier.fillMaxWidth().clickable { pick.launch(arrayOf("message/rfc822", "application/octet-stream", "*/*")) }
+        .padding(horizontal = 20.dp, vertical = 14.dp)) {
+        Text("Import .eml files", style = MaterialTheme.typography.titleMedium)
+        Text("Upload saved emails into one of your folders. You can also open or share .eml files with Maily.",
+            style = MaterialTheme.typography.bodyMedium, color = n.secondary)
     }
 }
