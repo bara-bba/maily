@@ -133,7 +133,6 @@ data class MailBody(
     fun toJson(): JSONObject = JSONObject()
         .put("h", html ?: JSONObject.NULL).put("t", text ?: JSONObject.NULL)
         .put("unsub", JSONArray(unsubscribe.map { it.encode() }))
-        .put("lb", JSONArray(labels))
         .put("att", JSONArray(attachments.map { it.toJson() }))
 
     companion object {
