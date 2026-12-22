@@ -64,6 +64,8 @@ data class MailSummary(
     val inReplyTo: String?,
     val references: List<String>,
     val unsubscribe: List<UnsubscribeTarget>,
+    /** Gmail user labels ("2-areas/casa"), empty elsewhere. */
+    val labels: List<String> = emptyList(),
 ) {
     val key: String get() = "$accountId|$folder|$uid"
 
@@ -76,6 +78,7 @@ data class MailSummary(
         .put("mid", messageId ?: "").put("irt", inReplyTo ?: "")
         .put("refs", JSONArray(references))
         .put("unsub", JSONArray(unsubscribe.map { it.encode() }))
+        .put("lb", JSONArray(labels))
 
     companion object {
         fun fromJson(o: JSONObject) = MailSummary(
@@ -95,6 +98,7 @@ data class MailSummary(
             inReplyTo = o.optString("irt").ifBlank { null },
             references = o.optJSONArray("refs").strings(),
             unsubscribe = o.optJSONArray("unsub").strings().mapNotNull { UnsubscribeTarget.decode(it) },
+            labels = o.optJSONArray("lb").strings(),
         )
     }
 }
@@ -129,6 +133,7 @@ data class MailBody(
     fun toJson(): JSONObject = JSONObject()
         .put("h", html ?: JSONObject.NULL).put("t", text ?: JSONObject.NULL)
         .put("unsub", JSONArray(unsubscribe.map { it.encode() }))
+        .put("lb", JSONArray(labels))
         .put("att", JSONArray(attachments.map { it.toJson() }))
 
     companion object {
@@ -143,13 +148,20 @@ data class MailBody(
 }
 
 /** Result of an incremental sync: new messages + current flags of the ones we know (uid → seen, flagged). */
-data class SyncResult(val newItems: List<MailSummary>, val flags: Map<Long, Pair<Boolean, Boolean>>)
+data class SyncResult(
+    val newItems: List<MailSummary>,
+    val flags: Map<Long, Pair<Boolean, Boolean>>,
+    /** Fresh Gmail labels for known messages; null = not fetched (keep cached ones). */
+    val labels: Map<Long, List<String>>? = null,
+)
 
 /** Apply a sync to a cached listing: add new, drop vanished, refresh read/star state. */
 fun CachedList.merged(r: SyncResult): CachedList {
     val kept = items.mapNotNull { m ->
         val f = r.flags[m.uid] ?: return@mapNotNull null // deleted/moved elsewhere
-        if (m.seen == f.first && m.flagged == f.second) m else m.copy(seen = f.first, flagged = f.second)
+        val lb = r.labels?.get(m.uid) ?: m.labels
+        if (m.seen == f.first && m.flagged == f.second && m.labels == lb) m
+        else m.copy(seen = f.first, flagged = f.second, labels = lb)
     }
     val all = (r.newItems + kept).distinctBy { it.uid }.sortedByDescending { it.date }
     return copy(items = all)

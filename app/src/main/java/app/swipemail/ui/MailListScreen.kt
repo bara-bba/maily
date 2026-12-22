@@ -41,6 +41,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -422,9 +423,12 @@ private fun MailList(vm: MailViewModel, listState: LazyListState, onOpen: (MailS
                 items(conversations, key = { it.key }) { c ->
                     // Rows slide/fade when they appear, move or are deleted.
                     Column(Modifier.animateItem()) {
+                    val acc = byId[c.latest.accountId]
                     ConversationRow(
                         c = c,
-                        account = byId[c.latest.accountId],
+                        account = acc,
+                        chips = remember(c, current, acc?.isGmail) { rowChips(vm, c, acc, current) },
+                        onChip = { full -> vm.openFolder(FolderRef(c.latest.accountId, full)) },
                         showAccount = accounts.size > 1 && (current.accountId == null || search != null),
                         selfAddresses = self,
                         selectionMode = selection.isNotEmpty(),
@@ -463,6 +467,8 @@ private fun ConversationRow(
     selfAddresses: Set<String>,
     selectionMode: Boolean,
     selected: Boolean,
+    chips: List<RowChip> = emptyList(),
+    onChip: (String) -> Unit = {},
     onClick: () -> Unit,
     onLongClick: () -> Unit,
     onStar: () -> Unit,
@@ -557,7 +563,9 @@ private fun ConversationRow(
                     color = if (unread) n.text else n.secondary,
                     maxLines = 2, overflow = TextOverflow.Ellipsis,
                 )
-                if (c.latest.unsubscribe.isNotEmpty()) {
+                if (chips.isNotEmpty()) {
+                    LabelChips(chips, enabled = !selectionMode, onChip = onChip)
+                } else if (c.latest.unsubscribe.isNotEmpty()) {
                     Text("Newsletter", style = MaterialTheme.typography.labelMedium, color = n.tertiary, modifier = Modifier.padding(top = 2.dp))
                 }
             }
@@ -668,5 +676,62 @@ private fun FolderDrawer(vm: MailViewModel, onPick: (FolderRef) -> Unit, onSetti
             selected = false, onClick = onSettings, colors = colors)
         NavigationDrawerItem(label = { Text("Accounts") }, icon = { Icon(Icons.Outlined.ManageAccounts, null) },
             selected = false, onClick = onAccounts, colors = colors)
+    }
+}
+
+
+/** A folder/label tag on a list row: [full] is the IMAP folder to open, [label] what's shown. */
+data class RowChip(val full: String, val label: String, val color: Color)
+
+private const val MAX_CHIPS = 2
+
+/**
+ * Where each conversation lives. Gmail: its user labels (minus the folder being viewed).
+ * Other servers: the message's folder when it differs from the one on screen (search results).
+ */
+private fun rowChips(vm: MailViewModel, c: Conversation, acc: Account?, current: FolderRef): List<RowChip> {
+    val accountId = c.latest.accountId
+    val names: List<String> = if (acc?.isGmail == true) {
+        c.messages.flatMap { it.labels }.distinct()
+    } else {
+        c.messages.map { it.folder }.distinct().filter { f ->
+            vm.roleOf(accountId, f) !in setOf(FolderRole.INBOX, FolderRole.ALL)
+        }
+    }
+    return names.filter { it != current.folder }.map { full ->
+        val top = full.substringBefore('/')
+        RowChip(
+            full = full,
+            label = vm.folderName(FolderRef(accountId, full)),
+            // Same color for a whole branch (all "2-areas/…" labels match).
+            color = Color(app.swipemail.data.AccountColors[(top.lowercase().hashCode() and 0x7fffffff) % app.swipemail.data.AccountColors.size]),
+        )
+    }
+}
+
+@Composable
+private fun LabelChips(chips: List<RowChip>, enabled: Boolean, onChip: (String) -> Unit) {
+    val n = LocalNeutrals.current
+    Row(Modifier.padding(top = 5.dp), verticalAlignment = Alignment.CenterVertically) {
+        chips.take(MAX_CHIPS).forEach { chip ->
+            Row(
+                Modifier.padding(end = 6.dp)
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(n.hover)
+                    .clickable(enabled = enabled) { onChip(chip.full) }
+                    .padding(horizontal = 7.dp, vertical = 3.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(Modifier.size(6.dp).background(chip.color, CircleShape))
+                Spacer(Modifier.width(5.dp))
+                Text(
+                    chip.label, style = MaterialTheme.typography.labelSmall, color = n.secondary,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 140.dp),
+                )
+            }
+        }
+        if (chips.size > MAX_CHIPS) {
+            Text("+${chips.size - MAX_CHIPS}", style = MaterialTheme.typography.labelSmall, color = n.tertiary)
+        }
     }
 }

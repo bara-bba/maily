@@ -116,6 +116,8 @@ class MailClient(private val context: Context, private val accounts: AccountStor
             p["mail.imaps.ssl.checkserveridentity"] = "true"
         }
         if (a.authType == AuthType.GOOGLE_OAUTH) p["mail.$proto.auth.mechanisms"] = "XOAUTH2"
+        // Gmail: a store that can also fetch X-GM-LABELS (label chips in the list).
+        if (a.isGmail && proto == "imaps") p["mail.imaps.class"] = GmailLabelStore::class.java.name
         return Session.getInstance(p) to proto
     }
 
@@ -302,6 +304,13 @@ class MailClient(private val context: Context, private val accounts: AccountStor
         )
     }
 
+    /** Attach Gmail labels to [items] (no-op for other servers or if the fetch fails). */
+    private fun withLabels(a: Account, f: IMAPFolder, items: List<MailSummary>): List<MailSummary> {
+        if (!a.isGmail || items.isEmpty()) return items
+        val lb = runCatching { f.gmailLabels(uidSet(items.map { it.uid })) }.getOrNull() ?: return items
+        return items.map { m -> lb[m.uid]?.let { m.copy(labels = it) } ?: m }
+    }
+
     private fun javax.mail.Address.toUnicodeString(): String =
         (this as? InternetAddress)?.toUnicodeString() ?: toString()
 
@@ -326,7 +335,7 @@ class MailClient(private val context: Context, private val accounts: AccountStor
                 val items = msgs.filterNot { it.isExpunged || it.isSet(Flags.Flag.DELETED) }
                     .map { summarize(a, folder, f, it) }
                     .sortedByDescending { it.date }
-                Page(f.uidValidity, items, start > 1)
+                Page(f.uidValidity, withLabels(a, f, items), start > 1)
             }
         }
 
@@ -343,7 +352,7 @@ class MailClient(private val context: Context, private val accounts: AccountStor
                 )
                 val hits = f.search(term).sortedBy { it.messageNumber }.takeLast(limit).toTypedArray()
                 f.fetch(hits, fetchProfile())
-                hits.map { summarize(a, folder, f, it) }.sortedByDescending { it.date }
+                withLabels(a, f, hits.map { summarize(a, folder, f, it) }.sortedByDescending { it.date })
             }
         }
 
@@ -362,13 +371,16 @@ class MailClient(private val context: Context, private val accounts: AccountStor
                     if (msgs.size > 200) return@inFolder null // far behind: a fresh page is cheaper
                     val arr = msgs.toTypedArray()
                     f.fetch(arr, fetchProfile())
-                    arr.filterNot { it.isSet(Flags.Flag.DELETED) }.map { summarize(a, folder, f, it) }
+                    withLabels(a, f, arr.filterNot { it.isSet(Flags.Flag.DELETED) }.map { summarize(a, folder, f, it) })
                 } else emptyList()
                 val known = f.getMessagesByUID(knownMin, knownMax)
                 f.fetch(known, FetchProfile().apply { add(FetchProfile.Item.FLAGS); add(UIDFolder.FetchProfileItem.UID) })
                 val flags = known.filterNot { it.isExpunged || it.isSet(Flags.Flag.DELETED) }
                     .associate { f.getUID(it) to (it.isSet(Flags.Flag.SEEN) to it.isSet(Flags.Flag.FLAGGED)) }
-                SyncResult(fresh, flags)
+                // Labels can change on the web too: refresh them for the known range in one command.
+                val labels = if (a.isGmail && flags.isNotEmpty())
+                    runCatching { f.gmailLabels("$knownMin:$knownMax") }.getOrNull() else null
+                SyncResult(fresh, flags, labels)
             }
         }
 
