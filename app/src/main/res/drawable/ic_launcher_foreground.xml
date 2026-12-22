@@ -1,25 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Envelope between delete/skip chevrons. 108dp adaptive canvas, content inside the 66dp safe zone. -->
+<!-- Triage deck: envelope card in front of another card. Content inside the 66dp safe zone. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
     <path
-        android:fillColor="#191919"
-        android:pathData="M43,43 H65 A3,3 0 0 1 68,46 V62 A3,3 0 0 1 65,65 H43 A3,3 0 0 1 40,62 V46 A3,3 0 0 1 43,43 Z" />
+        android:fillColor="#A8A8A8"
+        android:fillAlpha="1"
+        android:pathData="M38.90,36.12 L69.94,39.39 L67.96,31.45 L67.86,31.14 L67.72,30.85 L67.54,30.57 L67.33,30.32 L67.09,30.10 L66.82,29.91 L66.53,29.77 L66.22,29.65 L65.90,29.59 L65.58,29.56 L65.25,29.57 L64.93,29.63 Z M34.76,37.16 L30.66,38.20 L30.36,38.34 L30.09,38.52 L29.84,38.73 L29.62,38.97 L29.43,39.24 L29.28,39.53 L29.17,39.84 L29.10,40.16 L29.07,40.48 L29.09,40.81 L29.15,41.13 L31.88,52.08 L33.12,40.24 L33.20,39.78 L33.36,39.19 L33.74,38.37 L33.91,38.09 L34.29,37.61 Z" />
     <path
-        android:fillColor="#00000000"
-        android:strokeColor="#FFFFFF"
-        android:strokeWidth="2.5"
-        android:strokeLineCap="round"
-        android:strokeLineJoin="round"
-        android:pathData="M42.5,46 L54,54.5 L65.5,46" />
-    <path
-        android:fillColor="#00000000"
-        android:strokeColor="#191919"
-        android:strokeWidth="4"
-        android:strokeLineCap="round"
-        android:strokeLineJoin="round"
-        android:pathData="M33,46 L26,54 L33,62 M75,46 L82,54 L75,62" />
+        android:fillColor="#141414"
+        android:fillType="evenOdd"
+        android:pathData="M38.06,38.25 L37.73,38.23 L37.41,38.26 L36.99,38.37 L53.76,56.24 L73.88,42.25 L73.50,42.06 L73.19,41.96 L72.87,41.91 Z M32.38,68.32 L32.37,68.65 L32.40,68.97 L32.47,69.29 L32.59,69.60 L32.74,69.89 L32.93,70.15 L33.15,70.39 L33.40,70.60 L33.68,70.78 L33.98,70.91 L34.29,71.01 L34.61,71.07 L69.42,74.73 L69.74,74.74 L70.07,74.71 L70.39,74.64 L70.70,74.52 L70.99,74.37 L71.25,74.18 L71.49,73.96 L71.70,73.71 L71.88,73.43 L72.01,73.13 L72.11,72.82 L72.17,72.50 L74.99,45.62 L53.29,60.71 L35.21,41.44 Z" />
 </vector>
