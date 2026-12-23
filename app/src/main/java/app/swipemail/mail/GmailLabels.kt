@@ -15,7 +15,7 @@ import javax.mail.URLName
 
 /**
  * IMAPS store that understands Gmail's X-GM-LABELS fetch item (what the separate gimap
- * jar does, which android-mail doesn't ship). Selected via mail.imaps.class for Gmail.
+ * jar does, which android-mail doesn't ship). MailClient creates it directly for Gmail.
  */
 class GmailLabelStore(session: Session, url: URLName?) : IMAPStore(session, url, "imaps", true) {
     override fun newIMAPProtocol(host: String, port: Int): IMAPProtocol =

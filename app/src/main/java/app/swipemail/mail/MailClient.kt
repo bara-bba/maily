@@ -33,6 +33,7 @@ import javax.mail.Multipart
 import javax.mail.Part
 import javax.mail.Session
 import javax.mail.UIDFolder
+import javax.mail.URLName
 import javax.mail.internet.InternetAddress
 import javax.mail.internet.MimeBodyPart
 import javax.mail.internet.MimeMessage
@@ -116,15 +117,16 @@ class MailClient(private val context: Context, private val accounts: AccountStor
             p["mail.imaps.ssl.checkserveridentity"] = "true"
         }
         if (a.authType == AuthType.GOOGLE_OAUTH) p["mail.$proto.auth.mechanisms"] = "XOAUTH2"
-        // Gmail: a store that can also fetch X-GM-LABELS (label chips in the list).
-        if (a.isGmail && proto == "imaps") p["mail.imaps.class"] = GmailLabelStore::class.java.name
         return Session.getInstance(p) to proto
     }
 
     private suspend fun connect(a: Account): IMAPStore {
         stores[a.id]?.let { if (it.isConnected) return it }
         val (session, proto) = imapSession(a)
-        val store = session.getStore(proto) as IMAPStore
+        // Gmail: a store that can also fetch X-GM-LABELS (label chips in the list). Built directly:
+        // the mail.imaps.class property is ignored for classes without a registered Provider.
+        val store = if (a.isGmail && proto == "imaps") GmailLabelStore(session, URLName(proto, null, -1, null, null, null))
+        else session.getStore(proto) as IMAPStore
         var pass = secret(a)
         var attempt = 0
         while (true) {
@@ -717,6 +719,23 @@ class MailClient(private val context: Context, private val accounts: AccountStor
             val r = runCatching { test(a) }
             val ms = System.currentTimeMillis() - t0
             append(if (r.isSuccess) "IMAP login: OK (${ms} ms)\n" else "IMAP login: FAILED after ${ms} ms – ${r.exceptionOrNull()?.let { describe(it) }}\n")
+            if (r.isSuccess && a.isGmail) {
+                val l = runCatching {
+                    withStore(a) { store ->
+                        store.inFolder("INBOX", Folder.READ_ONLY) { f ->
+                            val n = f.messageCount
+                            if (n == 0) emptyMap() else {
+                                val msgs = f.getMessages(maxOf(1, n - 49), n)
+                                f.gmailLabels(uidSet(msgs.map { f.getUID(it) }))
+                            }
+                        }
+                    }
+                }
+                append(l.fold(
+                    { m -> "Gmail labels: read ${m.size} emails, ${m.count { it.value.isNotEmpty() }} with labels\n" },
+                    { "Gmail labels: FAILED – ${describe(it)}\n" },
+                ))
+            }
         }
     }
 
